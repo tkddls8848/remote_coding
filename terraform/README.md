@@ -1,7 +1,12 @@
 # terraform/
 
-브라우저 제어형 Orca 서버의 Lightsail 리소스를 관리한다. 기본값은 도쿄 리전(ap-northeast-1) Ubuntu 24.04,
-`medium_3_0`(4GB RAM, 2 vCPU), 고정 IPv4다.
+herdr(코딩 에이전트용 터미널 멀티플렉서) 에이전트 호스트의 Lightsail 리소스를 관리한다. 기본값은
+도쿄 리전(ap-northeast-1) Ubuntu 24.04, `medium_3_0`(4GB RAM, 2 vCPU), 고정 IPv4다.
+
+이 호스트는 2026-11-17 까지 Orca 를 돌렸다. AWS 자원 이름(`orca-host-tokyo-v2` 등, IAM 정책
+`OrcaHostLightsail`)과 리소스 주소(`aws_lightsail_instance.orca` 등)는 **일부러 그대로 둔다** —
+이름이나 주소를 바꾸면 terraform 이 인스턴스·고정 IP 를 지우고 새로 만든다. 바뀐 것은 주석과
+접속 안내 output(`browser_access_command` → `herdr_access_command`)뿐이다.
 
 ```powershell
 Copy-Item .\terraform\terraform.tfvars.example .\terraform\terraform.tfvars
@@ -68,7 +73,7 @@ systemd timer 와 달리 cron 은 호스트 설정을 그대로 따른다.
 IP 가 바뀌었을 때는 `scripts/util/update-admin-ip.sh` 가 현재 공인 IP 를 감지해
 `terraform.tfvars` 의 `my_ip` 를 갱신하고 `apply` 까지 한다.
 
-Orca TCP 6768은 Tailscale 사설 경로로만 사용하므로 Terraform 방화벽에 추가하지 않는다.
+herdr 는 포트를 열지 않고 SSH 로만 붙으므로 Terraform 방화벽에 더할 포트가 없다.
 입주 앱의 내부 포트도 루프백 전용이다. 공개 DNS와 리버스 프록시가 준비된 경우에만
 `enable_public_web=true`로 80/443을 연다.
 
@@ -110,7 +115,7 @@ S3 로 옮기려면 `backend.tf.example` 을 `backend.tf` 로 복사해 버킷 �
 마이그레이션한다.
 
 ```powershell
-Copy-Item .	erraformackend.tf.example .	erraformackend.tf
+Copy-Item .\terraform\backend.tf.example .\terraform\backend.tf
 terraform -chdir=terraform init -migrate-state
 ```
 
@@ -148,11 +153,12 @@ terraform -chdir=terraform apply
 
 ## 용량
 
-- `medium_3_0`(4GB): Orca + 동시 에이전트 1개 시작점
-- `large_3_0`(8GB): 병렬 에이전트, 큰 빌드, 여러 브라우저 탭에 권장
+- `medium_3_0`(4GB): herdr + 동시 에이전트 1개 + 입주 앱 시작점
+- `large_3_0`(8GB): 병렬 에이전트, 큰 빌드에 권장
 
 번들을 바꾸면 인스턴스 교체가 발생할 수 있다. 먼저 Lightsail 수동 스냅샷과
-`/home/orca/.config/{orca,Orca}`, `/home/orca/workspace` 백업을 만든다.
+`scripts/util/backup-host.sh` 백업(`/home/ubuntu/.config/herdr` 등)을 만들고,
+`/home/ubuntu/workspace`의 커밋되지 않은 작업은 push 한다.
 
 ## 출력과 폐기
 
@@ -164,5 +170,7 @@ terraform -chdir=terraform plan
 terraform -chdir=terraform destroy
 ```
 
-Terraform state와 `terraform.tfvars`에는 인프라 정보가 있으므로 커밋하지 않는다. 브라우저
-페어링 URL은 Terraform output으로 다루지 않는다.
+`herdr_access_command`는 SSH로 붙어 `show-herdr-access.sh`(서버 상태와 접속 방법)를 실행하는
+명령이다. herdr 에는 페어링 URL 같은 접근 비밀이 없고 인증은 SSH 키가 전부다.
+
+Terraform state와 `terraform.tfvars`에는 인프라 정보가 있으므로 커밋하지 않는다.

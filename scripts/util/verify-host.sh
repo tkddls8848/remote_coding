@@ -10,72 +10,91 @@ check() {
     if "$@" >/dev/null 2>&1; then ok "$label"; else warn "$label — 실패"; fail=1; fi
 }
 
-say "Orca 상시 서비스"
-check "orca-serve active" systemctl is-active --quiet orca-serve.service
-check "orca-serve 부팅 시 자동 시작" systemctl is-enabled --quiet orca-serve.service
-check "Orca 실행 계정" test "$(systemctl show orca-serve.service -p User --value)" = "$ORCA_SERVICE_USER"
-check "Orca AppImage" test -x /opt/orca/orca-linux.AppImage
-orca_started_at="$(systemctl show orca-serve.service -p ActiveEnterTimestamp --value 2>/dev/null)"
-[ -n "$orca_started_at" ] || orca_started_at="15 min ago"
-check "Orca 준비 이벤트" bash -lc \
-    'sudo journalctl -u orca-serve.service --since "$1" -o cat --no-pager | jq -Re '\''fromjson? | select(.type == "orca_server_ready" and .schemaVersion == 1 and .pairing.available == true and (.advertisedEndpoint | startswith("wss://")) and (.pairing.webClientUrl | startswith("https://")))'\'' >/dev/null' \
-    bash "$orca_started_at"
-check "Orca Web Client HTML" curl -fsS "http://127.0.0.1:${ORCA_PORT}/web-index.html"
+say "herdr 상시 서비스"
+check "$HERDR_UNIT active" systemctl is-active --quiet "$HERDR_UNIT"
+check "$HERDR_UNIT 부팅 시 자동 시작" systemctl is-enabled --quiet "$HERDR_UNIT"
+check "herdr 실행 계정" test "$(systemctl show "$HERDR_UNIT" -p User --value)" = "$AGENT_USER"
+# root 소유면 에이전트 계정이 `herdr update` 로 스스로 갱신하지 못한다.
+# install/04-herdr-server.sh 를 다시 실행하면 복구된다.
+check "herdr 실행 ($AGENT_USER)" as_agent herdr --version
+check "herdr 가 $AGENT_USER 소유 (sudo 없이 갱신 가능)" as_agent bash -c 'test -O "$(readlink -f "$(command -v herdr)")"'
+# 작은따옴표 안의 $HOME 은 에이전트 계정의 셸이 펼친다.
+check "herdr API 소켓" as_agent bash -c 'test -S "$HOME/.config/herdr/herdr.sock"'
+# 서버 재시작 뒤 에이전트 대화를 이어 주는 통합 (HERDR_INTEGRATIONS).
+if [ -n "$HERDR_INTEGRATIONS" ]; then
+    integration_status="$(as_agent herdr integration status 2>/dev/null)"
+    for a in $HERDR_INTEGRATIONS; do
+        # 출력은 "claude: current (v6) (경로)" 꼴이다. not installed / outdated 는 실패로 본다.
+        check "herdr 통합: $a" bash -c 'grep -q -- "^$1: current" <<<"$2"' bash "$a" "$integration_status"
+    done
+fi
+# Orca 와 herdr 가 같이 돌면 4GB 호스트의 메모리를 넘긴다 (2026-10-11, 10-13 장애).
+if systemctl is-active --quiet orca-serve.service; then
+    warn "orca-serve.service 가 아직 돈다 — herdr 와 함께 돌면 메모리가 넘친다."
+    warn "  백업(./util/backup-host.sh) 뒤 ./util/retire-orca.sh --yes 로 내린다 (데이터는 남긴다)."
+    fail=1
+else
+    ok "orca-serve 꺼짐"
+fi
 
 say "사설망"
 check "tailscaled active" systemctl is-active --quiet tailscaled.service
 check "Tailscale IPv4" bash -lc 'tailscale ip -4 | grep -Eq "^100\\."'
-check "Tailscale Serve HTTPS" bash -lc \
-    "sudo tailscale serve status | grep -Fq 'proxy http://127.0.0.1:${ORCA_PORT}'"
 check "UFW 활성" bash -lc 'sudo ufw status | grep -q "Status: active"'
 
 say "개발 CLI"
 check "Codex 설치" bash -lc 'command -v codex'
 check "Claude Code 설치" bash -lc 'command -v claude'
+# 설치돼 있어도 실행이 안 되거나(네이티브 바이너리 누락) root 소유면 에이전트 계정이
+# 스스로 갱신하지 못한다. install/02-agent-cli.sh 를 다시 실행하면 복구된다.
+check "Codex 실행 ($AGENT_USER)" as_agent codex --version
+check "Claude Code 실행 ($AGENT_USER)" as_agent claude --version
+check "Codex 가 $AGENT_USER 소유 (sudo 없이 갱신 가능)" as_agent bash -c 'test -O "$(readlink -f "$(command -v codex)")"'
+check "Claude Code 가 $AGENT_USER 소유 (sudo 없이 갱신 가능)" as_agent bash -c 'test -O "$(readlink -f "$(command -v claude)")"'
 check "GitHub CLI 설치" bash -lc 'command -v gh'
-check "Orca 서비스 계정" id "$ORCA_SERVICE_USER"
-if [ -n "$ORCA_SERVICE_PASSWORD" ]; then
-    check "$ORCA_SERVICE_USER 로컬 비밀번호 설정됨" bash -lc \
-        "sudo passwd -S '$ORCA_SERVICE_USER' | awk '{print \$2}' | grep -qx P"
+check "에이전트 계정" id "$AGENT_USER"
+if [ -n "$AGENT_USER_PASSWORD" ]; then
+    check "$AGENT_USER 로컬 비밀번호 설정됨" bash -lc \
+        "sudo passwd -S '$AGENT_USER' | awk '{print \$2}' | grep -qx P"
 fi
-check "Codex 인증" as_orca codex login status
-check "GitHub 인증" as_orca gh auth status
+check "Codex 인증" as_agent codex login status
+check "GitHub 인증" as_agent gh auth status
 
 say "VS Code Remote-SSH"
-check "$ORCA_SERVICE_USER 로그인 셸" bash -lc \
-    "getent passwd '$ORCA_SERVICE_USER' | cut -d: -f7 | grep -qx /bin/bash"
-check "$ORCA_SERVICE_USER authorized_keys" bash -lc \
-    "sudo test -s \"\$(getent passwd '$ORCA_SERVICE_USER' | cut -d: -f6)/.ssh/authorized_keys\""
-check "sshd 드롭인" test -f /etc/ssh/sshd_config.d/60-orca-vscode.conf
-check "$ORCA_SERVICE_USER SSH 비밀번호 인증 차단" bash -lc \
-    "sudo sshd -T -C user='$ORCA_SERVICE_USER',host=localhost,addr=127.0.0.1 \
+check "$AGENT_USER 로그인 셸" bash -lc \
+    "getent passwd '$AGENT_USER' | cut -d: -f7 | grep -qx /bin/bash"
+check "$AGENT_USER authorized_keys" bash -lc \
+    "sudo test -s \"\$(getent passwd '$AGENT_USER' | cut -d: -f6)/.ssh/authorized_keys\""
+check "sshd 드롭인" test -f /etc/ssh/sshd_config.d/60-agent-vscode.conf
+check "$AGENT_USER SSH 비밀번호 인증 차단" bash -lc \
+    "sudo sshd -T -C user='$AGENT_USER',host=localhost,addr=127.0.0.1 \
         | grep -qix 'passwordauthentication no'"
 check "sshd 설정 유효" sudo sshd -t
-# sudo 권한은 ORCA_SERVICE_SUDO 가 선언한 상태와 같은지를 본다 (있음/없음 자체가
+# sudo 권한은 AGENT_SUDO 가 선언한 상태와 같은지를 본다 (있음/없음 자체가
 # 아니라 선언과 실제가 갈라졌는지가 점검 대상이다).
-case "$ORCA_SERVICE_SUDO" in
+case "$AGENT_SUDO" in
     nopasswd)
-        check "$ORCA_SERVICE_USER sudo 비밀번호 없이 허용" bash -lc \
-            "sudo -l -U '$ORCA_SERVICE_USER' 2>/dev/null | grep -q 'NOPASSWD: ALL'"
-        warn "$ORCA_SERVICE_USER 는 비밀번호 없이 무엇이든 root 로 실행한다 (선언된 상태)."
+        check "$AGENT_USER sudo 비밀번호 없이 허용" bash -lc \
+            "sudo -l -U '$AGENT_USER' 2>/dev/null | grep -q 'NOPASSWD: ALL'"
+        warn "$AGENT_USER 는 비밀번호 없이 무엇이든 root 로 실행한다 (선언된 상태)."
         warn "이 계정에 도달하는 모든 경로가 곧 호스트 root 다 — docs/stability-plan.md 6.1."
         ;;
     whitelist)
         # 화이트리스트인데 NOPASSWD: ALL 이 남아 있으면 좁힌 의미가 없다.
-        check "$ORCA_SERVICE_USER sudo 화이트리스트 적용" bash -lc \
-            "sudo -l -U '$ORCA_SERVICE_USER' 2>/dev/null | grep -q 'NOPASSWD:' \
-             && ! sudo -l -U '$ORCA_SERVICE_USER' 2>/dev/null | grep -q 'NOPASSWD: ALL'"
+        check "$AGENT_USER sudo 화이트리스트 적용" bash -lc \
+            "sudo -l -U '$AGENT_USER' 2>/dev/null | grep -q 'NOPASSWD:' \
+             && ! sudo -l -U '$AGENT_USER' 2>/dev/null | grep -q 'NOPASSWD: ALL'"
         ;;
     password)
-        check "$ORCA_SERVICE_USER sudo 그룹" bash -lc \
-            "id -nG '$ORCA_SERVICE_USER' | tr ' ' '\n' | grep -qx -e sudo -e admin"
+        check "$AGENT_USER sudo 그룹" bash -lc \
+            "id -nG '$AGENT_USER' | tr ' ' '\n' | grep -qx -e sudo -e admin"
         ;;
     off)
-        check "$ORCA_SERVICE_USER sudo 그룹 아님" bash -lc \
-            "! id -nG '$ORCA_SERVICE_USER' | tr ' ' '\n' | grep -qx -e sudo -e admin"
+        check "$AGENT_USER sudo 그룹 아님" bash -lc \
+            "! id -nG '$AGENT_USER' | tr ' ' '\n' | grep -qx -e sudo -e admin"
         ;;
     *)
-        warn "ORCA_SERVICE_SUDO 값이 잘못됐다: $ORCA_SERVICE_SUDO"
+        warn "AGENT_SUDO 값이 잘못됐다: $AGENT_SUDO"
         fail=1
         ;;
 esac
@@ -86,30 +105,23 @@ check "inotify 감시 한도" bash -lc \
 say "보안 통제"
 
 # 6.1-3 / 6.6-1 — root 로 무엇을 실행했는지 남는가.
-if [ "$ORCA_SUDO_LOG" = on ]; then
+if [ "$SUDO_IO_LOG" = on ]; then
     check "sudo I/O 로깅 켜짐" bash -lc \
-        "sudo grep -q log_output /etc/sudoers.d/55-orca-sudo-log 2>/dev/null"
-    check "sudo I/O 로그 디렉터리" bash -lc "sudo test -d '$ORCA_SUDO_LOG_DIR'"
+        "sudo grep -q log_output /etc/sudoers.d/55-agent-sudo-log 2>/dev/null"
+    check "sudo I/O 로그 디렉터리" bash -lc "sudo test -d '$SUDO_IO_LOG_DIR'"
 fi
 
-# 6.3 — 두 계정의 키가 겹치면 계정 분리가 형식으로만 남는다. orca 는 sudo 를 가지므로
-# ubuntu 키 탈취 한 번이 호스트 root 까지 간다. 현행은 "비어 있지 않은지"만으로는 부족하다.
-if [ "$ORCA_SERVICE_USER" != ubuntu ]; then
-check "$ORCA_SERVICE_USER / ubuntu authorized_keys 가 겹치지 않음" bash -lc '
+# 6.3 — 두 계정의 키가 겹치면 계정 분리가 형식으로만 남는다. 에이전트 계정은 sudo 를
+# 가지므로 ubuntu 키 탈취 한 번이 호스트 root 까지 간다. "비어 있지 않은지"만으로는 부족하다.
+if [ "$AGENT_USER" != ubuntu ]; then
+check "$AGENT_USER / ubuntu authorized_keys 가 겹치지 않음" bash -lc '
     keyprint() { sudo awk "NF >= 2 && \$1 !~ /^#/ { print \$1\" \"\$2 }" "$1" 2>/dev/null | sort -u; }
-    orca_home="$(getent passwd "'"$ORCA_SERVICE_USER"'" | cut -d: -f6)"
+    agent_home_dir="$(getent passwd "'"$AGENT_USER"'" | cut -d: -f6)"
     ubuntu_home="$(getent passwd ubuntu | cut -d: -f6)"
-    [ -n "$orca_home" ] && [ -n "$ubuntu_home" ] || exit 0
-    n="$(comm -12 <(keyprint "$ubuntu_home/.ssh/authorized_keys")                   <(keyprint "$orca_home/.ssh/authorized_keys") | wc -l)"
+    [ -n "$agent_home_dir" ] && [ -n "$ubuntu_home" ] || exit 0
+    n="$(comm -12 <(keyprint "$ubuntu_home/.ssh/authorized_keys")                   <(keyprint "$agent_home_dir/.ssh/authorized_keys") | wc -l)"
     [ "$n" -eq 0 ]'
 fi
-
-# 4.3 / 6.6-4 — Orca 바이너리가 설치 시점과 같은가.
-check "Orca 바이너리 체크섬" bash -lc '
-    sudo test -f /opt/orca/CHECKSUM || exit 1
-    want="$(sudo awk "{print \$1; exit}" /opt/orca/CHECKSUM)"
-    have="$(sudo sha256sum /opt/orca/orca-linux.AppImage | awk "{print \$1}")"
-    [ "$want" = "$have" ]'
 
 # 6.6-4 — sudoers 드롭인과 유닛 파일이 설치 시점과 같은가.
 drift_check() {
@@ -121,23 +133,23 @@ drift_check() {
     check "$label" bash -lc \
         "[ \"\$(sudo cat '$baseline')\" = \"\$(sudo sha256sum '$path' 2>/dev/null | awk '{print \$1}')\" ]"
 }
-drift_check "sudoers 드롭인 무변경"   sudoers-orca          "/etc/sudoers.d/60-${ORCA_SERVICE_USER}-sudo"
-drift_check "orca-serve 유닛 무변경"  orca-serve            /etc/systemd/system/orca-serve.service
-drift_check "authorized_keys 무변경"  orca-authorized-keys  "$(getent passwd "$ORCA_SERVICE_USER" | cut -d: -f6)/.ssh/authorized_keys"
+drift_check "sudoers 드롭인 무변경"     sudoers-agent          "/etc/sudoers.d/60-${AGENT_USER}-sudo"
+drift_check "herdr-server 유닛 무변경"  herdr-server           "/etc/systemd/system/$HERDR_UNIT"
+drift_check "authorized_keys 무변경"    agent-authorized-keys  "$(agent_home)/.ssh/authorized_keys"
 
 # 6.4 — 유닛에 메모리 상한이 걸려 있는가 (OOM killer 대신 예측 가능한 정지).
-check "orca-serve MemoryMax 설정됨" bash -lc \
-    '[ "$(systemctl show orca-serve.service -p MemoryMax --value)" != "infinity" ]'
-check "orca-serve MemorySwapMax 설정됨" bash -lc \
-    '[ "$(systemctl show orca-serve.service -p MemorySwapMax --value)" != "infinity" ]'
+check "herdr-server MemoryMax 설정됨" bash -lc \
+    "[ \"\$(systemctl show '$HERDR_UNIT' -p MemoryMax --value)\" != infinity ]"
+check "herdr-server MemorySwapMax 설정됨" bash -lc \
+    "[ \"\$(systemctl show '$HERDR_UNIT' -p MemorySwapMax --value)\" != infinity ]"
 
 # 6.7 — 토큰이 있는지가 아니라 유효한지를 본다.
-check "GitHub 토큰 유효 (API 호출)" as_orca gh api user -q .login
+check "GitHub 토큰 유효 (API 호출)" as_agent gh api user -q .login
 
 # 5.1 / 5.2 / 6.6 — 감시·감사 계층이 실제로 돌고 있는가.
 say "감시·감사 계층 (install/07-monitoring.sh)"
-check "알림 경로" test -x /usr/local/sbin/orca-notify
-for t in orca-watch orca-resource-watch orca-token-check orca-verify; do
+check "알림 경로" test -x "$NOTIFY_BIN"
+for t in herdr-watch agent-host-resource-watch agent-host-token-check herdr-update-check agent-host-verify; do
     check "$t.timer 활성" systemctl is-active --quiet "$t.timer"
 done
 check "journald 보존 한도" bash -lc \
@@ -145,7 +157,7 @@ check "journald 보존 한도" bash -lc \
 if systemctl is-active --quiet auditd; then
     ok "auditd active"
 else
-    warn "auditd 비활성 — sudoers/키/바이너리 변경 시도가 남지 않는다 (6.6-2)"
+    warn "auditd 비활성 — sudoers/키/유닛 변경 시도가 남지 않는다 (6.6-2)"
     fail=1
 fi
 
@@ -170,19 +182,16 @@ say "공인 방화벽 확인 안내"
 cat <<'TXT'
 Lightsail 공인 방화벽의 기본값은 TCP 22(관리자 공인 IP /32)만 허용한다.
 입주 앱이 공개 웹을 실제로 서비스할 때만 enable_public_web 으로 80/443 을 연다.
-그 밖의 앱 내부 포트와 Orca 의 TCP 6768 은 추가하지 않는다.
-Orca는 Tailscale Serve HTTPS를 통해서만 접근한다.
+그 밖의 앱 내부 포트는 추가하지 않는다.
+herdr 는 포트를 열지 않는다. 접근은 SSH(또는 Tailscale SSH)로만 한다.
 TXT
 
-say "현재 Orca 프로세스의 예상 밖 오류"
+say "현재 herdr 서버의 예상 밖 오류"
 # 이전 실패 시도의 로그는 제외하고 현재 active 프로세스가 시작된 뒤만 본다.
-# GUI 세션이 없는 Electron이 출력하는 D-Bus NameHasOwner 경고는 headless serve의
-# 준비 여부와 무관한 알려진 잡음이므로 여기서는 숨긴다.
-orca_started_at="$(systemctl show orca-serve.service -p ActiveEnterTimestamp --value 2>/dev/null)"
-[ -n "$orca_started_at" ] || orca_started_at="15 min ago"
-unexpected_errors="$(journalctl -u orca-serve.service --since "$orca_started_at" --no-pager 2>/dev/null \
-    | grep -iE 'error|fatal|denied|oom' \
-    | grep -viE 'dbus/(bus|object_proxy)\.cc|Failed to connect to the bus|DBus\.NameHasOwner' \
+herdr_started_at="$(systemctl show "$HERDR_UNIT" -p ActiveEnterTimestamp --value 2>/dev/null)"
+[ -n "$herdr_started_at" ] || herdr_started_at="15 min ago"
+unexpected_errors="$(journalctl -u "$HERDR_UNIT" --since "$herdr_started_at" --no-pager 2>/dev/null \
+    | grep -iE 'error|panic|fatal|denied|oom' \
     | tail -20 || true)"
 if [ -n "$unexpected_errors" ]; then
     printf '%s\n' "$unexpected_errors"
@@ -195,22 +204,20 @@ echo
 
 cat <<TXT
 
-브라우저 URL:
-  sudo $SCRIPT_DIR/util/show-orca-access.sh
-
-빈 화면 진단:
-  sudo $SCRIPT_DIR/util/diagnose-web-client.sh
+herdr 접속 안내:
+  $SCRIPT_DIR/util/show-herdr-access.sh
 
 백업 / 업데이트 확인:
-  sudo $SCRIPT_DIR/util/backup-orca.sh --dry-run
-  $SCRIPT_DIR/util/check-orca-update.sh
+  sudo $SCRIPT_DIR/util/backup-host.sh --dry-run
+  $SCRIPT_DIR/util/check-herdr-update.sh
 
 root 실행 내역 / 보안 이벤트:
   sudo sudoreplay -l
-  sudo ausearch -k orca_privesc
+  sudo ausearch -k agent_privesc
 
 로컬 인프라 검사:
   terraform -chdir=terraform plan
-  aws lightsail get-instance-port-states --region ap-northeast-1 --instance-name orca-host-tokyo
+  aws lightsail get-instance-port-states --region ap-northeast-1 \\
+      --instance-name "\$(terraform -chdir=terraform output -raw instance_name)"
 TXT
 exit "$fail"

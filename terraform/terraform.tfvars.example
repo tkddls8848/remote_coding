@@ -9,16 +9,17 @@ region = "ap-northeast-1"
 # 비우면 <region>a 를 쓴다. 다른 AZ 가 필요할 때만 적는다.
 # availability_zone = "ap-northeast-1a"
 
-# Orca + 단일 코딩 에이전트 기본값: 4GB RAM, 2 vCPU.
-# 병렬 에이전트/브라우저 탭을 자주 쓰면 large_3_0(8GB)을 권장한다.
+# herdr + 단일 코딩 에이전트 기본값: 4GB RAM, 2 vCPU.
+# 병렬 에이전트를 자주 쓰면 large_3_0(8GB)을 권장한다.
 bundle_id = "medium_3_0"
 
-# 이 배포가 생성할 Lightsail 리소스 이름.
+# 이 배포가 생성할 Lightsail 리소스 이름. 이미 만든 자원의 이름은 바꾸지 않는다 —
+# 바꾸면 인스턴스·고정 IP 를 지우고 다시 만든다 (herdr 로 옮긴 뒤에도 orca-* 이름 그대로).
 instance_name  = "orca-host-tokyo"
 key_pair_name  = "orca-host-tokyo-key"
 static_ip_name = "orca-host-tokyo-ip"
 
-# build/final 모두 22(내 IP만)를 유지한다. Orca 6768은 절대 공인망에 열지 않는다.
+# build/final 모두 22(내 IP만)를 유지한다. herdr 는 따로 포트를 열지 않는다.
 #   terraform apply -var phase=build
 #   terraform apply                    # 기본값 final
 phase = "final"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 호스트 설정 1/6 — Orca/코딩 에이전트 공통 툴체인, 스왑, Node, 보안 패치.
+# 호스트 설정 1/7 — 코딩 에이전트 공통 툴체인, 스왑, Node, 보안 패치.
 #
 #   실행 위치: 서버 (ubuntu 계정)
 
@@ -26,23 +26,12 @@ retry 3 sudo apt-get update -qq || die "apt-get update 가 3회 모두 실패했
 retry 3 sudo apt-get upgrade -y -qq || die "apt-get upgrade 가 3회 모두 실패했다."
 
 say "빌드 도구 설치"
-# Xvfb와 AppImage 런타임 패키지는 Orca headless serve에 필요하다.
+# herdr 는 단일 바이너리라 추가 런타임이 필요 없다. Orca 시절의 Xvfb·GTK·FUSE(AppImage)
+# 패키지는 더 설치하지 않는다 (이미 깔린 호스트에서 지우지도 않는다).
 retry 3 sudo apt-get install -y -qq \
     build-essential python3 python3-venv git gh curl ca-certificates unzip tmux \
-    file jq xvfb zlib1g-dev ufw \
-    libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
-    libgtk-3-0t64 libasound2t64 libcups2t64 libnss3 libnspr4 \
-    libdrm2 libgbm1 libxss1 libxtst6 libxkbcommon0 \
-    libsecret-1-0 libnotify4 xdg-utils \
+    file jq zlib1g-dev ufw \
     || die "빌드 도구 설치가 3회 모두 실패했다."
-
-if apt-cache show libfuse2t64 >/dev/null 2>&1; then
-    retry 3 sudo apt-get install -y -qq libfuse2t64
-elif apt-cache show libfuse2 >/dev/null 2>&1; then
-    retry 3 sudo apt-get install -y -qq libfuse2
-else
-    warn "FUSE 2 패키지가 없다. AppImage 실행이 실패하면 추출 실행 방식으로 전환할 것."
-fi
 
 # --- 스왑 4GB ---------------------------------------------------------------
 if swapon --show | grep -q '/swapfile'; then
@@ -79,7 +68,7 @@ printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgr
 ok "보안 패치 자동 적용 켜짐"
 
 # --- journald 보존 크기 -----------------------------------------------------
-# 디스크가 조용히 차는 가장 흔한 경로다. Orca 는 stdout/stderr 를 저널로 보낸다.
+# 디스크가 조용히 차는 가장 흔한 경로다. 상시 유닛들은 stdout/stderr 를 저널로 보낸다.
 # docs/stability-plan.md 5.2-2 / 11.1.
 say "journald 보존 크기 제한 ($JOURNAL_MAX_USE)"
 sudo install -d -o root -g root -m 0755 /etc/systemd/journald.conf.d

@@ -35,41 +35,41 @@ REPOS_LIMIT="${REPOS_LIMIT:-300}"
 REPOS_INCLUDE_FORKS="${REPOS_INCLUDE_FORKS:-0}"
 REPOS_INCLUDE_ARCHIVED="${REPOS_INCLUDE_ARCHIVED:-0}"
 GITHUB_OWNER="${GITHUB_OWNER:-}"
-ORCA_VERSION="${ORCA_VERSION:-latest}"
-ORCA_PORT="${ORCA_PORT:-6768}"
-ORCA_SERVICE_USER="${ORCA_SERVICE_USER:-ubuntu}"
-ORCA_SERVICE_SUDO="${ORCA_SERVICE_SUDO:-nopasswd}"
-ORCA_SUDO_LOG="${ORCA_SUDO_LOG:-on}"
-ORCA_SUDO_LOG_DIR="${ORCA_SUDO_LOG_DIR:-/var/log/sudo-io}"
-ORCA_SERVICE_PASSWORD_MIN_LEN="${ORCA_SERVICE_PASSWORD_MIN_LEN:-5}"
-ORCA_MEMORY_HIGH="${ORCA_MEMORY_HIGH:-2600M}"
-ORCA_MEMORY_MAX="${ORCA_MEMORY_MAX:-2800M}"
-ORCA_MEMORY_SWAP_MAX="${ORCA_MEMORY_SWAP_MAX:-512M}"
-ORCA_SHA256="${ORCA_SHA256:-}"
-ORCA_REQUIRE_CHECKSUM="${ORCA_REQUIRE_CHECKSUM:-0}"
-ORCA_MIN_BYTES="${ORCA_MIN_BYTES:-52428800}"
-ORCA_PAIRING_ADDRESS="${ORCA_PAIRING_ADDRESS:-}"
+AGENT_USER="$AGENT_USER"
+AGENT_SUDO="$AGENT_SUDO"
+SUDO_IO_LOG="$SUDO_IO_LOG"
+SUDO_IO_LOG_DIR="$SUDO_IO_LOG_DIR"
+AGENT_USER_PASSWORD_MIN_LEN="$AGENT_USER_PASSWORD_MIN_LEN"
+HERDR_VERSION="$HERDR_VERSION"
+HERDR_SHA256="$HERDR_SHA256"
+HERDR_REQUIRE_CHECKSUM="$HERDR_REQUIRE_CHECKSUM"
+HERDR_INTEGRATIONS="$HERDR_INTEGRATIONS"
+HERDR_MEMORY_HIGH="$HERDR_MEMORY_HIGH"
+HERDR_MEMORY_MAX="$HERDR_MEMORY_MAX"
+HERDR_MEMORY_SWAP_MAX="$HERDR_MEMORY_SWAP_MAX"
 TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-}"
 HOST_TIMEZONE="${HOST_TIMEZONE:-UTC}"
 CLAUDE_CODE_VERSION="${CLAUDE_CODE_VERSION:-latest}"
 CODEX_VERSION="${CODEX_VERSION:-latest}"
-ORCA_SSH_REUSE_ADMIN_KEY="${ORCA_SSH_REUSE_ADMIN_KEY:-0}"
+AGENT_SSH_REUSE_ADMIN_KEY="$AGENT_SSH_REUSE_ADMIN_KEY"
 DISK_WARN_PERCENT="${DISK_WARN_PERCENT:-80}"
 SWAP_WARN_PERCENT="${SWAP_WARN_PERCENT:-70}"
 JOURNAL_MAX_USE="${JOURNAL_MAX_USE:-500M}"
 BACKUP_S3_URI="${BACKUP_S3_URI:-}"
 BACKUP_KMS_KEY_ID="${BACKUP_KMS_KEY_ID:-}"
 BACKUP_INCLUDE_CREDENTIALS="${BACKUP_INCLUDE_CREDENTIALS:-0}"
-BACKUP_LOCAL_DIR="${BACKUP_LOCAL_DIR:-/var/backups/orca}"
+BACKUP_LOCAL_DIR="$BACKUP_LOCAL_DIR"
 TXT
+# 위 값은 lib.sh 가 로컬 .env 에서 읽어 정리한 것이다 (옛 ORCA_* 이름도 여기서 새 이름으로
+# 옮겨진다). 서버의 .env 에는 새 이름만 쓴다.
 # 아래 값들은 셸 메타문자·줄바꿈·비밀을 담을 수 있다. .env 는 그대로 source 되므로
 # 인용해서 쓴다.
-printf 'ORCA_SERVICE_PASSWORD=%q\n'  "${ORCA_SERVICE_PASSWORD:-}"  >> "$tmp"
-printf 'ORCA_SUDO_WHITELIST=%q\n'    "${ORCA_SUDO_WHITELIST:-}"    >> "$tmp"
-printf 'ALERT_WEBHOOK=%q\n'          "${ALERT_WEBHOOK:-}"          >> "$tmp"
+printf 'AGENT_USER_PASSWORD=%q\n'   "$AGENT_USER_PASSWORD"   >> "$tmp"
+printf 'AGENT_SUDO_WHITELIST=%q\n'  "$AGENT_SUDO_WHITELIST"  >> "$tmp"
+printf 'ALERT_WEBHOOK=%q\n'         "${ALERT_WEBHOOK:-}"     >> "$tmp"
 # 로컬에서는 파일 경로로 적는 편이 자연스럽지만 서버는 그 파일을 볼 수 없다.
 # 경로면 여기서 내용으로 풀어 보낸다.
-vscode_key="${ORCA_SSH_PUBLIC_KEY:-}"
+vscode_key="$AGENT_SSH_PUBLIC_KEY"
 if [ -n "$vscode_key" ]; then
     key_path="${vscode_key/#\~/$HOME}"
     if [ -f "$key_path" ]; then
@@ -77,10 +77,10 @@ if [ -n "$vscode_key" ]; then
     fi
     case "$vscode_key" in
         ssh-*|ecdsa-*|sk-ssh-*|sk-ecdsa-*) ;;
-        *) die "ORCA_SSH_PUBLIC_KEY 가 OpenSSH 공개키도, 읽을 수 있는 파일 경로도 아니다: $vscode_key" ;;
+        *) die "AGENT_SSH_PUBLIC_KEY 가 OpenSSH 공개키도, 읽을 수 있는 파일 경로도 아니다: $vscode_key" ;;
     esac
 fi
-printf 'ORCA_SSH_PUBLIC_KEY=%q\n'    "$vscode_key"                 >> "$tmp"
+printf 'AGENT_SSH_PUBLIC_KEY=%q\n'  "$vscode_key"            >> "$tmp"
 
 ssh "${SSH_ARGS[@]}" "ubuntu@$STATIC_IP" 'rm -rf ~/remote-lightsail-scripts && mkdir -p ~/remote-lightsail-scripts/scripts'
 ssh "${SSH_ARGS[@]}" "ubuntu@$STATIC_IP" 'chmod 700 ~/remote-lightsail-scripts'
@@ -102,13 +102,13 @@ cat <<TXT
   ./install/01-host-base.sh  # 툴체인 + 스왑 + Node
   ./install/02-agent-cli.sh  # Claude/Codex CLI 설치 (로그인은 사람이 직접)
   ./install/03-private-network.sh  # 최초 실행 시 인증 URL을 출력하고 완료될 때까지 대기
-  ./install/04-orca-server.sh
-  sudo -u ${ORCA_SERVICE_USER} -H /bin/bash -c 'cd "\$HOME" && exec codex login --device-auth'
-  sudo -u ${ORCA_SERVICE_USER} -H /bin/bash -c 'cd "\$HOME" && exec gh auth login'
+  ./install/04-herdr-server.sh  # Orca 가 아직 돌고 있으면 먼저 ./util/retire-orca.sh
+  sudo -u ${AGENT_USER} -H /bin/bash -c 'cd "\$HOME" && exec codex login --device-auth'
+  sudo -u ${AGENT_USER} -H /bin/bash -c 'cd "\$HOME" && exec gh auth login'
   ./install/05-repos.sh
   ./install/06-vscode-remote.sh
   ./install/07-monitoring.sh
-  sudo ./util/show-orca-access.sh
+  ./util/show-herdr-access.sh
   ./util/verify-host.sh
 TXT
 fi

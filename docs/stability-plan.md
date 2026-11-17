@@ -9,6 +9,42 @@
 > 유닛 하드닝(6.4)·아웃바운드 통제(6.5)·탐지 감사 계층(6.6)을 새로 넣었다.
 > 4.3 의 잘못된 라인 참조를 바로잡고 9절 우선순위표를 갱신했다. 상세는 12절 참조.
 
+> **2026-11-17 — Orca → herdr 전환.** 이 호스트는 이제 Orca 대신 [herdr](https://github.com/herdrdev/herdr)
+> (SSH 로 붙는 코딩 에이전트용 터미널 멀티플렉서, `herdr-server.service`)를 돌린다. 웹 UI·포트 6768·
+> Tailscale Serve·페어링 URL·AppImage 는 없다. 이 문서의 분석·경로·코드 위치(`04-orca-server.sh:164-188`
+> 같은 라인 인용)는 작성 당시 Orca 기준의 기록이다. 절 번호는 코드 주석이 인용하므로 바꾸지
+> 않았고, 복사해 실행할 명령(10절, 13.4)의 스크립트·유닛·변수 이름만 고쳤다. 현재 운영 절차는
+> [`docs/lightsail-plan.md`](lightsail-plan.md)(첫머리에 같은 대응표가 있다)와 최상위 README, Orca 로
+> 떠 있는 서버를 옮기는 절차는 README 의 "Orca → herdr 전환"에 있다.
+>
+> 문서의 `orca` 계정(`/home/orca`)은 지금의 에이전트 계정 `AGENT_USER`(2026-09-23 부터 기본 `ubuntu`)다.
+> 각 위험 항목이 herdr 에서 어떻게 바뀌었는지:
+> 4.3 체크섬 — GitHub 릴리스 자산 digest 대조(`HERDR_SHA256`), 바이너리는 에이전트 계정 소유
+> `~/.local/bin/herdr`. 5.3·6.4 메모리 — 같은 상한을 `HERDR_MEMORY_*` 로 잇되 `OOMPolicy=continue`
+> (패널 하나만 잃는다). 6.0 경로 C(페어링 URL 유출) — 페어링이 없어 SSH 키 경로로 합쳐졌다.
+>
+> | Orca 시절 | 현재 |
+> |---|---|
+> | `install/04-orca-server.sh` | `install/04-herdr-server.sh` |
+> | `util/show-orca-access.sh` · `util/check-orca-update.sh` · `util/backup-orca.sh` | `util/show-herdr-access.sh` · `util/check-herdr-update.sh` · `util/backup-host.sh` |
+> | `util/diagnose-web-client.sh` | 삭제 (웹 클라이언트가 없다) |
+> | — | `util/retire-orca.sh` (Orca 서비스를 내린다, 데이터는 남긴다) |
+> | `orca-serve.service` · `orca-alert@.service` | `herdr-server.service` · `agent-host-alert@.service` |
+> | `orca-watch` · `orca-resource-watch` · `orca-token-check` · `orca-update-check` · `orca-verify` | `herdr-watch` · `agent-host-resource-watch` · `agent-host-token-check` · `herdr-update-check` · `agent-host-verify` |
+> | `/usr/local/sbin/orca-notify` · `/var/log/orca-alert.log` · `/etc/orca/alert.env` | `/usr/local/sbin/agent-host-notify` · `/var/log/agent-host-alert.log` · `/etc/agent-host/alert.env` |
+> | `/var/lib/orca-host/baseline` · `/var/backups/orca` | `/var/lib/agent-host/baseline` · `/var/backups/agent-host` |
+> | audit 키 `orca_privesc` · `orca_access` · `orca_units` · `orca_binary` | `agent_privesc` · `agent_access` · `agent_units` |
+> | sshd 드롭인 `60-orca-vscode.conf`, ssh 별칭 `Host orca` | `60-agent-vscode.conf`, `Host agent-host` |
+> | `ORCA_SERVICE_USER` · `ORCA_SERVICE_PASSWORD` · `ORCA_SERVICE_PASSWORD_MIN_LEN` | `AGENT_USER` · `AGENT_USER_PASSWORD` · `AGENT_USER_PASSWORD_MIN_LEN` |
+> | `ORCA_SERVICE_SUDO` · `ORCA_SUDO_WHITELIST` · `ORCA_SUDO_LOG` · `ORCA_SUDO_LOG_DIR` | `AGENT_SUDO` · `AGENT_SUDO_WHITELIST` · `SUDO_IO_LOG` · `SUDO_IO_LOG_DIR` |
+> | `ORCA_MEMORY_HIGH` · `ORCA_MEMORY_MAX` · `ORCA_MEMORY_SWAP_MAX` | `HERDR_MEMORY_HIGH` · `HERDR_MEMORY_MAX` · `HERDR_MEMORY_SWAP_MAX` |
+> | `ORCA_SSH_PUBLIC_KEY` · `ORCA_SSH_REUSE_ADMIN_KEY` | `AGENT_SSH_PUBLIC_KEY` · `AGENT_SSH_REUSE_ADMIN_KEY` |
+> | `ORCA_VERSION` · `ORCA_SHA256` · `ORCA_REQUIRE_CHECKSUM` | `HERDR_VERSION` · `HERDR_SHA256` · `HERDR_REQUIRE_CHECKSUM` |
+> | `ORCA_PORT` · `ORCA_PAIRING_ADDRESS` · `ORCA_MIN_BYTES` | 없음 |
+>
+> 옛 `ORCA_*` 이름은 새 이름이 비어 있으면 여전히 읽힌다(`scripts/util/lib.sh`, 옛 화이트리스트는
+> 제외). 인스턴스·스냅샷 이름(`orca-host-*`)은 바꾸면 자원을 새로 만들므로 그대로다.
+
 ---
 
 ## 1. 현행 구조 요약
@@ -574,23 +610,22 @@ OOMPolicy=stop
 
 ### 10.1 orca-serve.service 장애
 
+지금은 `herdr-server.service` 다 (Orca 때의 `orca_server_ready` 확인·Tailscale Serve·
+`diagnose-web-client.sh` 단계는 없어졌다).
+
 ```bash
 # 상태 확인
-sudo systemctl status orca-serve --no-pager
-sudo journalctl -u orca-serve -n 100 --no-pager
+sudo systemctl status herdr-server --no-pager
+sudo journalctl -u herdr-server -n 100 --no-pager
 
-# 재시작 시도
-sudo systemctl restart orca-serve
-sleep 10
-sudo journalctl -u orca-serve -n 30 --no-pager | grep orca_server_ready
-
-# 여전히 실패 시 Tailscale Serve 확인
-sudo tailscale serve status
+# 재시작 시도 — 패널 프로세스는 끝나고 레이아웃·통합된 에이전트 대화는 복원된다
+sudo systemctl restart herdr-server
+sleep 5
+systemctl is-active herdr-server
 
 # 전체 점검
 cd ~/remote-lightsail-scripts/scripts
 ./util/verify-host.sh
-sudo ./util/diagnose-web-client.sh
 ```
 
 ### 10.2 Tailscale 연결 장애
@@ -601,9 +636,9 @@ sudo systemctl restart tailscaled
 sleep 5
 tailscale ip -4  # 100.x.x.x 확인
 
-# Serve 재설정 필요 시
-sudo tailscale serve reset
-# 04-orca-server.sh 재실행
+# (Orca 시절에는 여기서 Serve 재설정 뒤 04 를 재실행했다. herdr 는 Serve 를 쓰지 않는다.)
+# MagicDNS 이름이 바뀌었으면 03 재실행
+./install/03-private-network.sh
 ```
 
 ### 10.3 인스턴스 복구 (스냅샷에서 재생성)
@@ -614,10 +649,10 @@ sudo tailscale serve reset
 4. SSH 접속 확인: `ssh ubuntu@<static_ip>`
 5. Tailscale 재인증 여부 확인: `tailscale status`
    - 필요 시 `sudo tailscale up` 후 브라우저 인증
-6. orca-serve.service 상태 확인
+6. herdr-server.service 상태 확인
 7. `verify-host.sh` 통과 여부 확인
 8. Codex/GitHub 자격증명 유효성 재확인
-9. 페어링 URL 재발급: `sudo ./util/show-orca-access.sh`
+9. 접속 경로 확인: `./util/show-herdr-access.sh` (Orca 때는 페어링 URL 재발급이었다)
 
 ### 10.4 OOM 반복 발생 시
 
@@ -757,9 +792,9 @@ Persistent=true
 | 6.7 | 토큰 유효성 실제 API 호출 + 주간 점검, Fine-grained PAT 안내 | `verify-host.sh`, `install/07`, `.env.example` |
 | 6.8 | 페어링 URL 보관·재발급 절차 | `docs/lightsail-plan.md` 5절 |
 | 6.9 | 비밀번호 최소 길이 검증, `openssl rand` 예시 | `install/04`, `.env.example` |
-| 7.1 | `util/backup-orca.sh` (+ KMS·버킷 통제 안내, 자격증명 기본 제외) | `scripts/util/backup-orca.sh` |
+| 7.1 | `util/backup-orca.sh` (+ KMS·버킷 통제 안내, 자격증명 기본 제외) | `scripts/util/backup-orca.sh` (현 `backup-host.sh`) |
 | 7.2 | 복구 체크리스트와 분기 드릴 절차 | `docs/lightsail-plan.md` 8.1~8.2 |
-| 8.1 | `util/check-orca-update.sh` + 주간 타이머 | `scripts/util/check-orca-update.sh`, `install/07` |
+| 8.1 | `util/check-orca-update.sh` + 주간 타이머 | `scripts/util/check-orca-update.sh` (현 `check-herdr-update.sh`), `install/07` |
 | 8.2 | `util/update-admin-ip.sh` | `scripts/util/update-admin-ip.sh` |
 | 11 | journald 한도, 장애·디스크 감시, `verify-host` 정기 실행 — cron 대신 systemd timer | `install/01`, `install/07` |
 
@@ -806,9 +841,12 @@ Persistent=true
 
 ### 13.4 서버 반영 순서
 
+Orca 가 아직 돌고 있는 서버라면 이 순서 대신 최상위 README 의 "Orca → herdr 전환"을 따른다
+(`04-herdr-server.sh` 는 `orca-serve` 가 실행 중이면 거부한다).
+
 ```bash
 # 관리 PC — 새 설정값을 먼저 정한다
-#   ORCA_SSH_PUBLIC_KEY   (필수: 없으면 06 이 중단한다)
+#   AGENT_SSH_PUBLIC_KEY  (AGENT_USER 가 ubuntu 가 아니면 필수: 없으면 06 이 중단한다)
 #   ALERT_WEBHOOK         (비우면 알림이 로컬 로그에만 남는다)
 #   REPOS                 (작업 대상만 명시하는 것을 권장)
 ./scripts/util/sync-host.sh
@@ -816,17 +854,18 @@ Persistent=true
 # 서버 (ubuntu)
 cd ~/remote-lightsail-scripts/scripts
 ./install/01-host-base.sh      # journald 한도
-./install/04-orca-server.sh    # sudo 로깅, 체크섬, 유닛 하드닝, 기준값
+./install/04-herdr-server.sh   # sudo 로깅, 체크섬, 유닛 하드닝, 기준값
 ./install/05-repos.sh          # 포크 제외 재열거
 ./install/06-vscode-remote.sh  # 전용 키 등록
 ./install/07-monitoring.sh     # 알림·감시·감사
 ./util/verify-host.sh
 ```
 
-`04` 를 돌리면 새 SHA256 을 출력한다. `.env` 의 `ORCA_SHA256` 에 옮겨 적고
-`sync-host.sh` 를 한 번 더 돌리면 다음 설치부터 검증된다.
+`04` 는 GitHub 이 릴리스 자산마다 계산해 둔 digest 와 대조한다. 체크섬을 고정하려면 `.env` 에
+`HERDR_VERSION` 을 태그로 두고 `HERDR_SHA256` 을 적은 뒤 `sync-host.sh` 를 한 번 더 돌린다.
+(Orca 때는 `04` 가 출력한 SHA256 을 `ORCA_SHA256` 에 옮겨 적었다.)
 
-`06` 은 `ORCA_SSH_PUBLIC_KEY` 가 없으면 중단한다. 기존 호스트에서 `ubuntu` 키로 붙어 있었다면
+`06` 은 `AGENT_SSH_PUBLIC_KEY` 가 없으면 중단한다(`AGENT_USER=ubuntu` 면 관리 키를 그대로 쓴다). 기존 호스트에서 `ubuntu` 키로 붙어 있었다면
 **새 키로 접속되는 것을 확인한 뒤** 옛 키를 지운다 (`docs/lightsail-plan.md` 4.3 "SSH 키 교체").
 
 ---
@@ -835,6 +874,8 @@ cd ~/remote-lightsail-scripts/scripts
 
 - [`docs/lightsail-plan.md`](lightsail-plan.md) — 구축·운영·백업·복구 기준
 - [`scripts/util/verify-host.sh`](../scripts/util/verify-host.sh) — 서버 전체 점검 스크립트
-- [`scripts/util/diagnose-web-client.sh`](../scripts/util/diagnose-web-client.sh) — Web Client 진단
+- [`scripts/util/show-herdr-access.sh`](../scripts/util/show-herdr-access.sh) — herdr 서버 상태와 접속 방법
+  (Orca 시절의 `diagnose-web-client.sh` 는 웹 클라이언트와 함께 지웠다)
+- [`scripts/util/retire-orca.sh`](../scripts/util/retire-orca.sh) — Orca 서비스 퇴역 (데이터는 남긴다)
 - [Lightsail Snapshots 요금](https://aws.amazon.com/lightsail/pricing/) — 스냅샷 비용 확인
 - [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh) — 공인 IP 없는 SSH 접근 방법

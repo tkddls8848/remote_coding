@@ -81,7 +81,7 @@ python gpu-art/runpod/gpu.py start     # status · stop 도 같은 환경 변수
 ```
 
 ComfyUI 에는 인증이 없다. 그래서 8188 은 보안 그룹에 열지 않고 Tailscale 로만 붙는다.
-Orca 호스트(최상위 `terraform/`)와는 **state 를 나눈다** — 수명이 달라서(필요할 때만 켜고,
+에이전트 호스트(최상위 `terraform/`)와는 **state 를 나눈다** — 수명이 달라서(필요할 때만 켜고,
 통째로 지웠다 다시 만들기도 한다) 같이 두면 한쪽 apply 가 다른 쪽을 건드릴 위험만 생긴다.
 
 ### 크기와 값 (도쿄, 대략 — 실제 값은 AWS 가격표로 확인)
@@ -105,7 +105,7 @@ Orca 호스트(최상위 `terraform/`)와는 **state 를 나눈다** — 수명�
    *All G and VT Spot Instance Requests*). 승인에 하루에서 며칠 걸린다.
 2. **권한.** 이 모듈은 EC2 의 인스턴스 · 키페어 · 보안 그룹과 AMI · VPC · 서브넷 조회,
    `DescribeInstanceTypeOfferings`, `Start/StopInstances` 를 쓴다.
-3. **Tailscale.** 관리 PC 가 Orca 호스트와 같은 tailnet 에 이미 있으면 그대로 된다.
+3. **Tailscale.** 관리 PC 가 에이전트 호스트(최상위 `terraform/`)와 같은 tailnet 에 이미 있으면 그대로 된다.
    서버 인증을 자동으로 하려면 최상위 `.env` 에 `GPU_TS_AUTHKEY=<auth key>` 를 한 줄 더한다(선택 —
    `.env.example` 에는 없다. 비우면 처음 설치할 때 인증 URL 을 출력하고 기다린다).
 4. **기본 VPC** 가 있어야 한다(대부분의 계정에 있다).

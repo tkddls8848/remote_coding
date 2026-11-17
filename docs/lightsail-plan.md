@@ -3,6 +3,40 @@
 > 기준일: 2026-08-24  
 > 목표: AWS Lightsail에서 Orca와 코딩 에이전트를 상시 실행하고, 같은 Tailscale tailnet의 관리 PC 브라우저로 제어한다.
 
+> **2026-11-17 — Orca → herdr 전환.** 이 호스트는 이제 Orca 대신 [herdr](https://github.com/herdrdev/herdr)
+> (SSH 로 붙는 코딩 에이전트용 터미널 멀티플렉서, `herdr-server.service`)를 돌린다. 웹 UI·포트 6768·
+> Tailscale Serve·페어링 URL·AppImage 는 없다. 이 문서의 Orca 고유 부분(1~2절의 표와 그림, 5절
+> 브라우저 접속, Web Client·AppImage·Electron 관련 증상)은 당시 설계 기록이다. 절 번호는 코드
+> 주석이 인용하므로 바꾸지 않았고, 복사해 실행할 명령의 스크립트·유닛·경로·변수 이름만 고쳤다.
+> 현재 접속·운영은 최상위 [README.md](../README.md), 이미 Orca 로 떠 있는 서버를 옮기는 절차는
+> README 의 "Orca → herdr 전환"에 있다.
+>
+> 문서의 `orca` 계정(`/home/orca`)은 지금의 에이전트 계정 `AGENT_USER`(2026-09-23 부터 기본
+> `ubuntu`)다.
+>
+> | Orca 시절 | 현재 |
+> |---|---|
+> | `install/04-orca-server.sh` | `install/04-herdr-server.sh` |
+> | `util/show-orca-access.sh` · `util/check-orca-update.sh` · `util/backup-orca.sh` | `util/show-herdr-access.sh` · `util/check-herdr-update.sh` · `util/backup-host.sh` |
+> | `util/diagnose-web-client.sh` | 삭제 (웹 클라이언트가 없다) |
+> | — | `util/retire-orca.sh` (Orca 서비스를 내린다, 데이터는 남긴다) |
+> | `orca-serve.service` | `herdr-server.service` |
+> | `orca-watch` · `orca-resource-watch` · `orca-token-check` · `orca-update-check` · `orca-verify` 타이머 | `herdr-watch` · `agent-host-resource-watch` · `agent-host-token-check` · `herdr-update-check` · `agent-host-verify` |
+> | `orca-alert@.service` · `/usr/local/sbin/orca-notify` · `/var/log/orca-alert.log` · `/etc/orca/alert.env` | `agent-host-alert@.service` · `/usr/local/sbin/agent-host-notify` · `/var/log/agent-host-alert.log` · `/etc/agent-host/alert.env` |
+> | `/var/lib/orca-host/baseline` · `/var/backups/orca` | `/var/lib/agent-host/baseline` · `/var/backups/agent-host` |
+> | audit 키 `orca_privesc` · `orca_access` · `orca_units` · `orca_binary` | `agent_privesc` · `agent_access` · `agent_units` (바이너리 감시는 없앴다) |
+> | sshd 드롭인 `60-orca-vscode.conf`, ssh 별칭 `Host orca` | `60-agent-vscode.conf`, `Host agent-host` |
+> | `/opt/orca/orca-linux.AppImage` (root 소유) | 에이전트 계정 소유 `~/.local/bin/herdr` (`herdr update` 로 sudo 없이 갱신) |
+> | `ORCA_SERVICE_USER` · `ORCA_SERVICE_PASSWORD` · `ORCA_SERVICE_SUDO` · `ORCA_SUDO_WHITELIST` | `AGENT_USER` · `AGENT_USER_PASSWORD` · `AGENT_SUDO` · `AGENT_SUDO_WHITELIST` |
+> | `ORCA_SUDO_LOG` · `ORCA_SUDO_LOG_DIR` | `SUDO_IO_LOG` · `SUDO_IO_LOG_DIR` |
+> | `ORCA_MEMORY_HIGH` · `ORCA_MEMORY_MAX` · `ORCA_MEMORY_SWAP_MAX` | `HERDR_MEMORY_HIGH` · `HERDR_MEMORY_MAX` · `HERDR_MEMORY_SWAP_MAX` |
+> | `ORCA_SSH_PUBLIC_KEY` · `ORCA_SSH_REUSE_ADMIN_KEY` | `AGENT_SSH_PUBLIC_KEY` · `AGENT_SSH_REUSE_ADMIN_KEY` |
+> | `ORCA_VERSION` · `ORCA_SHA256` · `ORCA_REQUIRE_CHECKSUM` | `HERDR_VERSION` · `HERDR_SHA256` · `HERDR_REQUIRE_CHECKSUM` |
+> | `ORCA_PORT` · `ORCA_PAIRING_ADDRESS` · `ORCA_MIN_BYTES` | 없음 |
+>
+> 옛 `ORCA_*` 이름은 새 이름이 비어 있으면 여전히 읽힌다(`scripts/util/lib.sh`). 인스턴스·스냅샷
+> 이름(`orca-host-*`)은 바꾸면 자원을 새로 만들므로 그대로다.
+
 ## 1. 현행 기준
 
 | 항목 | 현행 값 |
@@ -64,7 +98,7 @@ Lightsail Ubuntu 24.04 / medium_3_0
 ├─ .env.example           # 최상위 .env로 복사할 환경 설정 템플릿
 ├─ scripts/
 │  ├─ install/            # 서버 설치 01~07
-│  └─ util/               # 프로비저닝, 동기화, URL 조회, 진단, 검증
+│  └─ util/               # 프로비저닝, 동기화, 접속 안내, 검증, 백업, Orca 퇴역
 └─ docs/                  # 운영 기준과 별도 통합 계획
 ```
 
@@ -111,29 +145,29 @@ PC도 같은 tailnet에 로그인해야 한다.
 
 `sync-host.sh`가 Terraform `instance_name`을 `TAILSCALE_HOSTNAME`으로 넘기고, 03 단계가
 `tailscale up --hostname`에 적용한 뒤 이름 반영까지 기다린다. 따라서 다음 단계가 생성하는
-MagicDNS·Serve·Orca pairing 주소는 처음부터 같은 안정적인 이름을 사용한다.
+MagicDNS 이름(SSH 접속 주소)은 처음부터 같은 안정적인 이름을 사용한다.
 
 ```bash
-./install/04-orca-server.sh
+./install/04-herdr-server.sh
 ```
 
-처음 실행할 때 Tailscale Serve/HTTPS 승인이 필요하면 스크립트가 승인 URL과 함께 중단된다. 해당
-URL을 관리 PC 브라우저에서 승인한 뒤 `04-orca-server.sh`를 다시 실행한다.
+Orca 시절에는 여기서 Tailscale Serve/HTTPS 승인이 필요했다. herdr 는 Serve 를 쓰지 않으므로
+승인 단계가 없다.
 
 ```bash
-sudo -u orca -H /bin/bash -c 'cd "$HOME" && exec codex login --device-auth'
-sudo -u orca -H /bin/bash -c 'cd "$HOME" && exec gh auth login'
+sudo -u ubuntu -H /bin/bash -c 'cd "$HOME" && exec codex login --device-auth'
+sudo -u ubuntu -H /bin/bash -c 'cd "$HOME" && exec gh auth login'
 
 ./install/05-repos.sh
 ./install/06-vscode-remote.sh
 ./install/07-monitoring.sh
 ./util/verify-host.sh
-sudo ./util/show-orca-access.sh
+./util/show-herdr-access.sh
 ```
 
-`05-repos.sh`는 `REPOS`에 적은 저장소를 `/home/orca/workspace` 아래에 클론하고 각각을 Orca에
-등록한다. **여기 등록되는 저장소가 이 호스트의 신뢰경계다** — 에이전트는 그 코드의 README·
-설정·빌드 스크립트를 읽고 명령을 실행하고, 그 명령은 `orca` 계정의 sudo 를 거쳐 호스트 전체에
+`05-repos.sh`는 `REPOS`에 적은 저장소를 `/home/ubuntu/workspace` 아래에 클론한다(Orca 시절에는
+각각을 Orca에 등록했다. herdr 에는 등록 단계가 없다). **여기 등록되는 저장소가 이 호스트의
+신뢰경계다** — 에이전트는 그 코드의 README·설정·빌드 스크립트를 읽고 명령을 실행하고, 그 명령은 `orca` 계정의 sudo 를 거쳐 호스트 전체에
 닿는다. 그래서 실제 작업 대상만 명시적으로 나열하는 것을 권장한다.
 
 `REPOS=all` 이면 `GITHUB_OWNER` 소유 저장소를 `gh` 로 열거하되 **포크와 보관됨은 기본으로
@@ -155,7 +189,7 @@ Codex device URL과 GitHub device URL도 관리 PC 브라우저에서 연다. Ap
 ### 4.3 VS Code Remote-SSH
 
 `06-vscode-remote.sh`는 `orca`에 `/bin/bash`와 **전용 공개키**를 주고,
-`/etc/ssh/sshd_config.d/60-orca-vscode.conf`로 그 계정을 키 인증 전용으로 묶는다.
+`/etc/ssh/sshd_config.d/60-agent-vscode.conf`로 그 계정을 키 인증 전용으로 묶는다.
 
 - VS Code를 `orca`로 붙이는 이유는 파일 소유권이다. `ubuntu`로 편집하면
   `/home/orca/workspace` 안에 Orca가 쓰지 못하는 파일이 섞인다.
@@ -163,26 +197,27 @@ Codex device URL과 GitHub device URL도 관리 PC 브라우저에서 연다. Ap
   `Match` 블록으로 끝내면 메인 설정의 나머지가 전부 그 블록 안으로 들어간다.
 - 스크립트는 드롭인을 쓴 뒤 `sshd -t`로 검증하고, 실패하면 드롭인을 지우고 중단한다.
   기존 SSH 세션은 유지되므로 잠기지 않는다.
-- **공개키는 `orca` 전용 키다**(`.env` 의 `ORCA_SSH_PUBLIC_KEY`). `ubuntu` 의
+- **공개키는 `orca` 전용 키다**(`.env` 의 `AGENT_SSH_PUBLIC_KEY`). `ubuntu` 의
   `authorized_keys` 를 복사하면 키 하나가 두 계정을 동시에 열고, `orca` 는 sudo 를 가지므로
   `ubuntu` 키 탈취 한 번이 그대로 호스트 root 와 `/srv/<앱>/.env` 까지 간다. 키를 적지 않으면
-  스크립트는 진행하지 않고 중단한다. 옛 동작이 필요하면 `ORCA_SSH_REUSE_ADMIN_KEY=1` 로
+  스크립트는 진행하지 않고 중단한다. 옛 동작이 필요하면 `AGENT_SSH_REUSE_ADMIN_KEY=1` 로
   의식적으로 켠다. 스크립트와 `verify-host.sh` 모두 두 계정의 키가 겹치는지 확인한다.
-- `orca`의 sudo는 `.env`의 `ORCA_SERVICE_SUDO`로 선언한다 — `nopasswd`(기본, 그룹 +
+- `orca`의 sudo는 `.env`의 `AGENT_SUDO`로 선언한다 — `nopasswd`(기본, 그룹 +
   `NOPASSWD:ALL` 드롭인), `whitelist`(열거한 명령만 NOPASSWD), `password`(그룹만),
-  `off`(그룹에서 제외). `04-orca-server.sh`가 매 실행 그 상태로 맞추고, 드롭인은 임시 파일에서
+  `off`(그룹에서 제외). `04-herdr-server.sh`가 매 실행 그 상태로 맞추고, 드롭인은 임시 파일에서
   `visudo -c`를 통과한 것만 설치한다(문법 오류 하나로 호스트의 sudo 전체가 잠기기 때문이다).
   `verify-host.sh`가 선언과 실제를 대조한다.
   이 호스트는 입주 앱과 공유하므로 sudo는 `/srv/<앱>`의 비밀까지 여는 선택이다.
-- `ORCA_SUDO_LOG=on`(기본)이면 sudo I/O 로깅을 켠다. 누가 무엇을 root로 실행했는지가
+- `SUDO_IO_LOG=on`(기본)이면 sudo I/O 로깅을 켠다. 누가 무엇을 root로 실행했는지가
   `/var/log/sudo-io` 에 남고 `sudoreplay -l` / `sudoreplay <ID>` 로 재생된다. 화이트리스트로
   좁히기 전에 실제 쓰이는 명령을 관찰하는 수단이기도 하다.
-- 유닛에는 `MemoryHigh` / `MemoryMax` / `MemorySwapMax` / `OOMPolicy=stop` 이 걸린다. 커널 OOM killer 가 호스트에서
+- 유닛에는 `MemoryHigh` / `MemoryMax` / `MemorySwapMax` / `OOMPolicy=continue` 가 걸린다(Orca 때는
+  `OOMPolicy=stop` — 서버 전체가 내려갔다. herdr 는 OOM 으로 죽은 패널 하나만 잃는다). 커널 OOM killer 가 호스트에서
   임의의 프로세스를 고르게 두는 대신 한도를 넘은 이 서비스만 예측 가능하게 멈추게 한다.
   `MemorySwapMax` 가 없으면 이 서비스가 호스트 스왑을 다 채우며 멈추고 정지는 일어나지 않는다.
   `NoNewPrivileges` 와 `ProtectSystem`·`ProtectHome` 계열은 sudo 경로 자체를 막으므로
-  `ORCA_SERVICE_SUDO=off` 일 때만 켜진다 — 순서를 지키지 않으면 서비스가 아니라 운영이 막힌다.
-- `04-orca-server.sh`가 최상위 `.env`의 `ORCA_SERVICE_PASSWORD`로 계정
+  `AGENT_SUDO=off` 일 때만 켜진다 — 순서를 지키지 않으면 서비스가 아니라 운영이 막힌다.
+- `04-herdr-server.sh`가 최상위 `.env`의 `AGENT_USER_PASSWORD`로 계정
   비밀번호를 맞춘다. 값은 커밋하지 않으며 비어 있으면 계정을 잠긴 채 둔다. 쓰임새는
   `su - orca` 하나뿐이다. 드롭인이 이 계정의 SSH 비밀번호 인증을 끄므로 원격 로그인 경로는
   공개키뿐이며, `verify-host.sh`가 둘(비밀번호 설정됨 / SSH 비밀번호 인증 차단)을 함께
@@ -197,14 +232,15 @@ Codex device URL과 GitHub device URL도 관리 PC 브라우저에서 연다. Ap
 ### SSH 키 교체
 
 `ubuntu` 와 `orca` 는 **서로 다른 키**를 쓴다. 한쪽만 바꾸면 다른 쪽이 옛 키로 열린 채 남으므로
-둘을 구분해 교체한다.
+둘을 구분해 교체한다. (`AGENT_USER=ubuntu`(현재 기본)면 키는 관리 키 하나뿐이므로 아래
+`ubuntu` 키 절차만 해당한다.)
 
 **`orca` 키 (VS Code Remote-SSH)** — 이 저장소가 선언적으로 관리한다.
 
 ```bash
 # 관리 PC
-ssh-keygen -t ed25519 -f ~/.ssh/orca_vscode_new -C "vscode->orca"
-# .env: ORCA_SSH_PUBLIC_KEY=~/.ssh/orca_vscode_new.pub
+ssh-keygen -t ed25519 -f ~/.ssh/agent_vscode_new -C "vscode->agent"
+# .env: AGENT_SSH_PUBLIC_KEY=~/.ssh/agent_vscode_new.pub
 ./scripts/util/sync-host.sh
 
 # 서버 (ubuntu)
@@ -215,7 +251,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/orca_vscode_new -C "vscode->orca"
 삭제는 사람이 한다.
 
 ```bash
-sudo -u orca sed -i '/<옛 키의 comment 또는 본문 일부>/d' /home/orca/.ssh/authorized_keys
+sudo -u <AGENT_USER> sed -i '/<옛 키의 comment 또는 본문 일부>/d' /home/<AGENT_USER>/.ssh/authorized_keys
 ./install/06-vscode-remote.sh        # 기준 해시를 다시 기록한다
 ./util/verify-host.sh                # authorized_keys 드리프트 검사 통과 확인
 ```
@@ -234,6 +270,12 @@ ssh ubuntu@<static_ip> "sed -i '/<옛 키>/d' ~/.ssh/authorized_keys"
 교체 후 `verify-host.sh` 의 "두 계정 authorized_keys 가 겹치지 않음" 항목을 다시 본다.
 
 ## 5. 브라우저 접속
+
+> **Orca 시절 기록.** herdr 에는 브라우저 접속도, 페어링 URL 도 없다. 이 절의 명령
+> (`show-orca-access.sh`, `orca-serve` 재시작)은 더 동작하지 않는다. 지금은 SSH 로 붙어 `herdr` 를
+> 실행하거나 관리 PC 에서 `herdr --remote agent-host` 로 붙는다 — 서버에서
+> `./util/show-herdr-access.sh` 가 방법을 보여 준다(최상위 README "접속"). 인증은 SSH 키가 전부라
+> 따로 보관할 접근 비밀이 없다.
 
 관리 PC PowerShell에서 긴 URL을 줄바꿈 없이 클립보드로 받을 수 있다.
 
@@ -287,75 +329,77 @@ URL 은 런타임 접근 capability 다. "비밀번호처럼 취급"은 보관 �
 ```bash
 cd ~/remote-lightsail-scripts/scripts
 ./util/verify-host.sh
-sudo ./util/diagnose-web-client.sh
 ```
 
 `verify-host.sh`의 통과 기준은 다음과 같다.
 
-- Orca가 active/enabled이고 HTTPS/WSS 준비 이벤트가 존재한다.
-- Web Client HTML이 localhost에서 응답한다.
-- Tailscale과 Tailscale Serve HTTPS 프록시가 active다.
+- `herdr-server.service`가 active/enabled이고 에이전트 계정으로 돈다. herdr 바이너리가 그 계정
+  소유이고(sudo 없이 `herdr update`), 서버 소켓(`~/.config/herdr/herdr.sock`)이 있고,
+  `HERDR_INTEGRATIONS`의 통합이 current다.
+- `orca-serve.service`가 꺼져 있다(같이 돌면 4GB 호스트의 메모리가 넘친다).
+- Tailscale이 active다.
 - UFW가 active다.
 - Codex, Claude Code, GitHub CLI가 설치되어 있다.
-- `orca` 계정의 Codex 인증이 유효하고, GitHub 토큰은 **실제 API 호출**(`gh api user`)로 확인한다
+- 에이전트 계정의 Codex 인증이 유효하고, GitHub 토큰은 **실제 API 호출**(`gh api user`)로 확인한다
   — 존재 확인이 아니라 유효성 확인이다.
 - `/swapfile`이 활성화되어 있다.
-- `orca` 와 `ubuntu` 의 `authorized_keys` 가 **겹치지 않는다**.
-- Orca 바이너리의 SHA256 이 `/opt/orca/CHECKSUM` 과 같다.
-- sudoers 드롭인·`orca-serve` 유닛·`authorized_keys` 가 설치 시점 해시와 같다(드리프트 검사).
-- `orca-serve` 유닛에 `MemoryMax` 와 `MemorySwapMax` 가 걸려 있다.
-- sudo I/O 로깅이 켜져 있고(`ORCA_SUDO_LOG=on`), `auditd` 가 돌고 있다.
-- 감시 타이머(`orca-watch`, `orca-resource-watch`, `orca-token-check`, `orca-verify`)가 active다.
+- 에이전트 계정과 `ubuntu` 의 `authorized_keys` 가 **겹치지 않는다**(같은 계정이면 해당 없음).
+- sudoers 드롭인·`herdr-server` 유닛·`authorized_keys` 가 설치 시점 해시와 같다(드리프트 검사).
+- `herdr-server` 유닛에 `MemoryMax` 와 `MemorySwapMax` 가 걸려 있다.
+- sudo I/O 로깅이 켜져 있고(`SUDO_IO_LOG=on`), `auditd` 가 돌고 있다.
+- 감시 타이머(`herdr-watch`, `agent-host-resource-watch`, `agent-host-token-check`,
+  `herdr-update-check`, `agent-host-verify`)가 active다.
 
-드리프트 검사의 기준값은 `/var/lib/orca-host/baseline/` 에 있고 `04-orca-server.sh` 와
+드리프트 검사의 기준값은 `/var/lib/agent-host/baseline/` 에 있고 `04-herdr-server.sh` 와
 `06-vscode-remote.sh` 가 기록한다. 의도한 변경 뒤에는 해당 스크립트를 다시 돌려 기준을
 갱신한다 — 그러지 않으면 검사가 계속 실패한다.
 
 ### 감시와 알림
 
-`07-monitoring.sh` 가 설치한다. 알림은 모두 `/usr/local/sbin/orca-notify` 한 곳을 지나며,
-`ALERT_WEBHOOK` 이 있으면 POST 하고 없으면 `/var/log/orca-alert.log` 에만 남는다.
+`07-monitoring.sh` 가 설치한다. 알림은 모두 `/usr/local/sbin/agent-host-notify` 한 곳을 지나며,
+`ALERT_WEBHOOK` 이 있으면 POST 하고 없으면 `/var/log/agent-host-alert.log` 에만 남는다.
 
 | 감시 | 주기 | 조건 |
 |---|---|---|
-| `orca-serve` 상태 | 5분 | 비활성이면 알림 (상태가 바뀔 때만 — 5분마다 반복하지 않는다) |
+| `herdr-server` 상태 | 5분 | 비활성이면 알림 (상태가 바뀔 때만 — 5분마다 반복하지 않는다) |
 | systemd `OnFailure` | 즉시 | 재시작 한도(5회/5분) 소진으로 `failed` 진입 |
 | 디스크 | 1시간 | 루트 `DISK_WARN_PERCENT`(기본 80%) 초과 — 상위 용량 디렉터리를 함께 보낸다 |
 | 스왑 | 1시간 | `SWAP_WARN_PERCENT`(기본 70%) 초과 |
 | OOM kill | 1시간 | 커널 로그에 `killed process` / `out of memory` |
 | 자격증명 | 주 1회 | `gh api user` / `codex login status` 실패 |
-| Orca 새 버전 | 주 1회 | 설치 버전 ≠ 최신 릴리스 |
+| herdr 새 버전 | 주 1회 | 설치 버전 ≠ 최신 릴리스 |
 | 전체 점검 | 일 1회 | `verify-host.sh` 실패 항목 |
 
 같은 조건의 알림은 6시간 동안 다시 보내지 않는다. 보안 이벤트는 별도 경로로도 남는다 —
-`auditd` 가 `/etc/sudoers.d/`, 두 계정의 `authorized_keys`, Orca 바이너리, `/etc/systemd/system/`,
-`/etc/ssh/sshd_config.d/` 변경을 기록하고(`ausearch -k orca_privesc`), PAM 훅이 SSH 로그인
-성공을 알린다. 저널은 `SystemMaxUse=500M` 로 묶여 있다(`JOURNAL_MAX_USE`).
+`auditd` 가 `/etc/sudoers.d/`, 두 계정의 `authorized_keys`, `/etc/systemd/system/`,
+`/etc/ssh/sshd_config.d/` 변경을 기록하고(`ausearch -k agent_privesc` · `agent_access` ·
+`agent_units`), PAM 훅이 SSH 로그인 성공을 알린다. herdr 바이너리는 에이전트 계정이 스스로
+갱신하므로 감시하지 않는다(Orca 때는 바이너리도 감시했다). 저널은 `SystemMaxUse=500M` 로 묶여
+있다(`JOURNAL_MAX_USE`).
 
 ```bash
-systemctl list-timers 'orca-*' --no-pager
-sudo /usr/local/sbin/orca-notify info "테스트 알림"
-tail -20 /var/log/orca-alert.log
+systemctl list-timers 'agent-host-*' 'herdr-*' --no-pager
+sudo /usr/local/sbin/agent-host-notify info "테스트 알림"
+tail -20 /var/log/agent-host-alert.log
 sudo sudoreplay -l
-sudo ausearch -k orca_privesc
+sudo ausearch -k agent_privesc
 ```
 
 ### 일상 명령
 
 ```bash
-sudo systemctl status orca-serve --no-pager
-sudo journalctl -u orca-serve -f
-sudo tailscale serve status
-sudo ./util/show-orca-access.sh
+sudo systemctl status herdr-server --no-pager
+sudo journalctl -u herdr-server -f
+./util/show-herdr-access.sh
 free -h
-df -h /home /opt/orca
+df -h /home
 
-systemctl list-timers 'orca-*' --no-pager   # 감시 타이머
-tail -20 /var/log/orca-alert.log            # 알림 내역
-sudo sudoreplay -l                          # root 로 실행한 내역
-sudo ausearch -k orca_privesc               # sudoers/키 변경 시도
-./util/check-orca-update.sh                 # 새 버전 확인
-sudo ./util/backup-orca.sh                  # 프로필 백업
+systemctl list-timers 'agent-host-*' 'herdr-*' --no-pager   # 감시 타이머
+tail -20 /var/log/agent-host-alert.log                      # 알림 내역
+sudo sudoreplay -l                                          # root 로 실행한 내역
+sudo ausearch -k agent_privesc                              # sudoers/키 변경 시도
+./util/check-herdr-update.sh                                # 새 버전 확인
+./util/backup-host.sh                                       # 세션 상태·설정 백업
 ```
 
 4GB는 동시 에이전트 하나의 시작점이다. 병렬 에이전트, 큰 빌드, 여러 내장 브라우저 탭을 자주
@@ -363,36 +407,42 @@ sudo ./util/backup-orca.sh                  # 프로필 백업
 
 ## 7. 업그레이드와 백업
 
-헤드리스 `orca serve`는 이 구성에서 자동으로 버전을 올리지 않는다. 새 버전이 나왔는지는
-`util/check-orca-update.sh`(주 1회 타이머로도 돈다)가 알려 준다.
+herdr 는 자동으로 버전을 올리지 않는다. 새 버전이 나왔는지는 `util/check-herdr-update.sh`(주 1회
+타이머로도 돈다)가 알려 준다. herdr 는 에이전트 계정 소유라 갱신에 sudo 가 필요 없다.
 
 1. Lightsail 수동 스냅샷을 만든다 — 이름은 `orca-host-YYYYMMDD-preupgrade`.
-2. `sudo ./util/backup-orca.sh` 로 Orca 프로필을 백업한다.
-3. `ORCA_VERSION`은 기본값 `latest`(`scripts/util/lib.sh`)를 유지하고 `ORCA_SHA256`은 비운다. 특정 버전을 고정하려면 `.env`에 태그를 적는다.
-4. `util/sync-host.sh`로 서버 스크립트를 갱신한다.
-5. `04-orca-server.sh`를 재실행한다. `latest`는 실행 시 안정판을 조회한다.
-   출력된 SHA256을 `.env`에 고정하려면 `ORCA_VERSION`도 해당 태그로 고정한다.
-6. `verify-host.sh`, HTTPS 브라우저 렌더링, 기존 프로젝트 재연결을 확인한다.
+2. `./util/backup-host.sh` 로 herdr 세션 상태·설정을 백업한다.
+3. 에이전트 계정에서 `herdr update` 를 실행한다 — 돌고 있는 서버와 패널은 그대로 둔다.
+   `.env`에 `HERDR_VERSION`을 태그로 고정해 두었다면 그 값도 올린다(기본 `latest`,
+   `scripts/util/lib.sh`). 그래야 `04-herdr-server.sh`를 다시 돌려도 이전 버전으로 되돌아가지 않는다.
+4. 서버까지 새 버전으로 바꾸려면 작업을 정리한 뒤 `sudo systemctl restart herdr-server` — 패널
+   프로세스는 끝나고 레이아웃과 통합된 Claude Code·Codex 대화는 복원된다.
+   (`herdr update --handoff` 는 패널을 살린 채 서버를 교체하지만 실험적이다.)
+5. 스크립트 쪽 변경이 있으면 `util/sync-host.sh` 뒤 `04-herdr-server.sh`를 재실행한다. 실행 중인
+   서버는 재시작하지 않고 바뀐 점만 알려 준다.
+6. `verify-host.sh`, SSH 로 붙어 `herdr` 가 기존 세션에 붙는지 확인한다.
 
-다운그레이드는 바이너리만 되돌리지 않는다. 상태 스키마가 바뀔 수 있으므로 같은 시점의 Orca
-프로필 백업을 함께 복구한다.
+다운그레이드는 바이너리만 되돌리지 않는다. 상태 스키마가 바뀔 수 있으므로 같은 시점의 herdr
+세션 상태 백업을 함께 복구한다.
 
 ### 오프사이트 백업
 
 Lightsail 자동 스냅샷은 7일치만 남고, 리전 장애나 계정 문제에서는 스냅샷 자체에 접근하지
-못한다. `util/backup-orca.sh` 가 Orca 프로필을 아카이브하고 `BACKUP_S3_URI` 가 있으면
+못한다. `util/backup-host.sh` 가 herdr 세션 상태·설정을 아카이브하고 `BACKUP_S3_URI` 가 있으면
 암호화해 업로드한다.
 
 ```bash
-sudo ./util/backup-orca.sh --dry-run   # 무엇이 담기는지 먼저 본다
-sudo ./util/backup-orca.sh
+./util/backup-host.sh --dry-run   # 무엇이 담기는지 먼저 본다
+./util/backup-host.sh
 ```
 
-담는 것은 `/home/orca/.config/orca` 와 `/home/orca/.config/Orca` 다. `workspace` 는 담지 않는다 —
+담는 것은 에이전트 계정의 `~/.config/herdr` 와 `~/.local/state/herdr`(세션 배치·스냅샷·설정)이고,
+남아 있으면 Orca 시절 프로필 `~/.config/orca` · `~/.config/Orca` 도 지워질 때까지 함께 담는다.
+아카이브는 `/var/backups/agent-host/` 에 8세대까지 남는다. `workspace` 는 담지 않는다 —
 git remote 가 이미 사본이고, 커밋되지 않은 변경이 있는 저장소는 목록으로만 남긴다(그건 백업이
 아니라 push 로 지킨다).
 
-**자격증명은 기본적으로 담지 않는다.** `/home/orca/.codex` 와 gh 토큰을 S3 로 복사하면
+**자격증명은 기본적으로 담지 않는다.** `/home/ubuntu/.codex` 와 gh 토큰을 S3 로 복사하면
 자격증명의 사본이 하나 더 생기고, 그 버킷이 새로운 침해 대상이 된다. 복구 가능성을 얻는 대신
 공격면을 사는 거래다. 담기로 했다면 `BACKUP_INCLUDE_CREDENTIALS=1` 과 함께 통제를 같이 건다.
 
@@ -406,16 +456,15 @@ git remote 가 이미 사본이고, 커밋되지 않은 변경이 있는 저장�
 주 1회 자동 실행이 필요하면 타이머를 둔다.
 
 ```bash
-sudo systemd-run --on-calendar=weekly --unit=orca-backup \
-    /home/ubuntu/remote-lightsail-scripts/scripts/util/backup-orca.sh
+sudo systemd-run --on-calendar=weekly --unit=agent-host-backup \
+    /home/ubuntu/remote-lightsail-scripts/scripts/util/backup-host.sh
 ```
 
 ## 8. 장애 복구
 
 ```bash
-sudo systemctl status orca-serve --no-pager
-sudo journalctl -u orca-serve -n 200 --no-pager
-sudo tailscale serve status
+sudo systemctl status herdr-server --no-pager
+sudo journalctl -u herdr-server -n 200 --no-pager
 tailscale status
 tailscale ip -4
 free -h
@@ -426,17 +475,21 @@ df -h
 |---|---|
 | 공인 SSH 타임아웃 | 관리자 공인 IP가 바뀌었는지 확인하고 `terraform apply`로 SSH `/32` 갱신 |
 | Tailscale 인증 URL 출력 | 관리 PC 브라우저에서 로그인 후 원래 스크립트 재실행 |
-| Tailscale Serve 승인 URL 출력 | 관리 PC 브라우저에서 HTTPS 기능 승인 후 `04-orca-server.sh` 재실행 |
-| 브라우저가 완전히 빈 화면 | URL이 `https://...ts.net`인지 확인; `http://100.x:6768` 금지; `diagnose-web-client.sh` 실행 |
-| `orca_server_ready` 없음 | AppImage/FUSE/Electron 의존성과 현재 서비스 로그 확인 |
-| Codex 실행 실패 | `sudo -u orca -H env -C /home/orca codex login status`; 필요 시 `codex login --device-auth` |
-| Git 작업 실패 | `sudo -u orca -H env -C /home/orca gh auth status`와 저장소 소유권 확인 |
-| exit 3/single-instance | 별도 `orca` 사용자 프로세스를 확인하고 서비스 외 프로세스만 종료한 뒤 서비스 재시작 |
+| (Orca 시절) Tailscale Serve 승인 URL 출력 | herdr 는 Serve 를 쓰지 않는다 — 해당 없음 |
+| (Orca 시절) 브라우저가 완전히 빈 화면 | herdr 는 웹 클라이언트가 없다 — 해당 없음 (`diagnose-web-client.sh` 는 지웠다) |
+| (Orca 시절) `orca_server_ready` 없음 | 해당 없음. herdr 는 `~/.config/herdr/herdr.sock` 이 생기면 준비된 것이다 |
+| `04-herdr-server.sh` 가 orca-serve 실행 중이라며 중단 | `./util/backup-host.sh` → `./util/retire-orca.sh --yes` 뒤 재실행 (README "Orca → herdr 전환") |
+| `04-herdr-server.sh` 가 systemd 밖 herdr 프로세스로 중단 | 그 서버의 작업을 정리하고 `sudo -u ubuntu -H herdr server stop` 뒤 재실행 |
+| `herdr update` 가 권한 오류 | root 소유 파일이 생겼다. `04-herdr-server.sh` 재실행으로 에이전트 계정 소유로 되돌린다 |
+| 재시작 뒤 에이전트 대화가 이어지지 않음 | `sudo -u ubuntu -H herdr integration status`; `HERDR_INTEGRATIONS` 확인 후 `04-herdr-server.sh` 재실행 |
+| Codex 실행 실패 | `sudo -u ubuntu -H env -C /home/ubuntu codex login status`; 필요 시 `codex login --device-auth` |
+| Git 작업 실패 | `sudo -u ubuntu -H env -C /home/ubuntu gh auth status`와 저장소 소유권 확인 |
+| (Orca 시절) exit 3/single-instance | 해당 없음 |
 | OOM 또는 swap 지속 증가 | 작업 동시성을 낮추고 스냅샷 후 8GB 이상 번들로 검증 전환 |
-| `orca-serve` 가 `MemoryMax` 로 멈춤 | `journalctl -u orca-serve` 에서 memory 확인; `ORCA_MEMORY_MAX` 상향 또는 번들 업그레이드 |
-| SHA256 불일치로 설치 중단 | 릴리스 자산이 실제로 바뀌었는지 확인. 의도한 재빌드면 `sudo rm /opt/orca/CHECKSUM` 후 재실행 |
-| 드리프트 검사 실패 | 의도한 변경이면 `04`/`06` 재실행으로 기준 갱신; 아니면 `ausearch -k orca_privesc` 로 누가 바꿨는지 본다 |
-| 알림이 오지 않음 | `sudo /usr/local/sbin/orca-notify info 테스트`; `/etc/orca/alert.env` 와 `systemctl list-timers 'orca-*'` 확인 |
+| `herdr-server` 패널이 `MemoryMax` 로 죽음 | `journalctl -u herdr-server` 에서 memory 확인; `HERDR_MEMORY_MAX` 상향 또는 번들 업그레이드 |
+| SHA256 불일치로 설치 중단 | 릴리스 자산이 실제로 바뀌었는지 확인. `.env` 에 `HERDR_SHA256` 을 적어 두었다면 그 값과 `HERDR_VERSION` 태그를 확인 |
+| 드리프트 검사 실패 | 의도한 변경이면 `04`/`06` 재실행으로 기준 갱신; 아니면 `ausearch -k agent_privesc` 로 누가 바꿨는지 본다 |
+| 알림이 오지 않음 | `sudo /usr/local/sbin/agent-host-notify info 테스트`; `/etc/agent-host/alert.env` 와 `systemctl list-timers 'agent-host-*' 'herdr-*'` 확인 |
 
 D-Bus `NameHasOwner` 경고는 headless Electron에서 발생할 수 있다. 서비스가 active이고 준비 이벤트,
 HTML/JS 응답과 HTTPS 렌더링이 정상이라면 그 경고만으로 장애로 판정하지 않는다.
@@ -445,17 +498,15 @@ HTML/JS 응답과 HTTPS 렌더링이 정상이라면 그 경고만으로 장애�
 
 서비스 복구는 다음 순서를 따른다. 상세는 `docs/stability-plan.md` 10절에 있다.
 
-**`orca-serve` 장애**
+**`herdr-server` 장애**
 
 ```bash
-sudo systemctl status orca-serve --no-pager
-sudo journalctl -u orca-serve -n 100 --no-pager
-sudo systemctl restart orca-serve
-sleep 10
-sudo journalctl -u orca-serve -n 30 --no-pager | grep orca_server_ready
-sudo tailscale serve status
+sudo systemctl status herdr-server --no-pager
+sudo journalctl -u herdr-server -n 100 --no-pager
+sudo systemctl restart herdr-server   # 패널 프로세스는 끝난다. 레이아웃·통합된 대화는 복원된다
+sleep 5
+systemctl is-active herdr-server
 ./util/verify-host.sh
-sudo ./util/diagnose-web-client.sh
 ```
 
 **인스턴스 복구 (스냅샷에서 재생성)**
@@ -465,10 +516,10 @@ sudo ./util/diagnose-web-client.sh
 3. 고정 IP를 새 인스턴스에 재연결한다 (기존 IP 재사용 가능)
 4. `ssh ubuntu@<static_ip>` 로 접속을 확인한다 — 같은 IP 면 `ssh-keygen -R <ip>` 가 필요할 수 있다
 5. `tailscale status` 로 재인증 필요 여부를 확인한다 (필요하면 `sudo tailscale up` 후 브라우저 승인)
-6. `orca-serve.service` 상태를 확인한다
+6. `herdr-server.service` 상태를 확인한다
 7. `./util/verify-host.sh` 를 돌린다
 8. Codex/GitHub 자격증명 유효성을 확인한다 (백업에 담지 않았다면 재로그인)
-9. 페어링 URL 을 재발급한다: `sudo ./util/show-orca-access.sh`
+9. 접속 경로를 확인한다: `./util/show-herdr-access.sh` 뒤 SSH 로 붙어 `herdr`
 
 **OOM 반복**
 
@@ -488,7 +539,7 @@ sudo journalctl -k | grep -i oom
 2. 임시 고정 IP 를 붙이고 `ssh ubuntu@<ip>` 로 접속되는지 본다
 3. `tailscale status` — 스냅샷 복원 후 재인증이 필요한지 기록한다
 4. `./util/verify-host.sh` 를 돌리고 **실패 항목을 그대로 적어 둔다**
-5. 페어링 URL 재발급 → 브라우저에서 실제로 렌더링되는지 본다
+5. SSH 로 붙어 `herdr` 를 실행해 저장된 세션이 복원되는지 본다
 6. 끝나면 테스트 인스턴스와 임시 고정 IP 를 삭제한다 (고정 IP 는 미연결 상태로 두면 과금된다)
 
 4번에서 나온 실패 항목이 곧 복구 절차의 빈틈이다. 이 문서의 8.1 에 반영한 뒤 드릴을 닫는다.
@@ -499,7 +550,7 @@ sudo journalctl -k | grep -i oom
 다음 순서를 모두 완료한 뒤에만 폐기한다.
 
 1. 필요한 저장소 변경 push 및 작업 데이터 백업
-2. Orca/Codex/GitHub 자격증명 revoke
+2. Codex/Claude Code/GitHub 자격증명 revoke
 3. 알림 웹훅 revoke (`ALERT_WEBHOOK`) 및 백업 버킷 정리 (`BACKUP_S3_URI` — 자격증명 사본이
    남아 있을 수 있다)
 4. Tailscale 장치와 Serve 설정 제거
@@ -512,6 +563,7 @@ terraform -chdir=terraform destroy
 
 ## 참고
 
+- [herdr](https://github.com/herdrdev/herdr)
 - [Orca Headless Linux Server](https://github.com/stablyai/orca/blob/main/docs/reference/headless-linux-server.md)
 - [Orca Remote Servers](https://www.onorca.dev/docs/remote-servers)
 - [OpenAI Codex authentication](https://learn.chatgpt.com/docs/auth)

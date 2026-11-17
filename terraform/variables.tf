@@ -22,7 +22,7 @@ variable "instance_name" {
 }
 
 variable "bundle_id" {
-  description = "요금제. Orca + 단일 코딩 에이전트 최소 권장값은 4GB medium_3_0"
+  description = "요금제. herdr + 단일 코딩 에이전트 + 입주 앱 최소 권장값은 4GB medium_3_0"
   type        = string
   default     = "medium_3_0"
 }
@@ -69,7 +69,7 @@ variable "phase" {
       build = 22(내 IP만) — 호스트 구축
       final = 22(내 IP만) — 평상시 비상 관리
 
-    Orca 6768은 인터넷에 열지 않는다. 브라우저는 Tailscale 사설망으로 접속한다.
+    herdr 는 포트를 열지 않는다. 접속은 SSH(공인 22 는 내 IP만, 평소에는 Tailscale 사설망)뿐이다.
   EOT
   type        = string
   default     = "final"

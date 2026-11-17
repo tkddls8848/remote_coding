@@ -5,8 +5,13 @@
 확인했다. Orca는 `ubuntu` 계정으로 실행한다. 기존 서버는 롤백용으로 보존하며, 새 서버의
 자동 스냅샷도 설정돼 있다.
 
+> 2026-11-17 부터 스크립트는 Orca 대신 herdr(SSH 로 붙는 터미널 멀티플렉서)를 설치한다. 위
+> 문단의 Orca 주소는 당시 기록이다. 같은 서버를 Orca 에서 herdr 로 옮기는 절차는 최상위
+> [README.md](../README.md#orca--herdr-전환)에 있다. 인스턴스 이름(`orca-host-tokyo-v2` 등)은
+> 그대로 쓴다 — 바꾸면 인스턴스를 새로 만든다.
+
 입주 앱(`stock_chatbot`)의 이관·설치·운영은 그 앱의 저장소가 소유한다. 이 문서는 호스트
-수준 — 인스턴스, Terraform state, 고정 IP, Orca — 만 다룬다.
+수준 — 인스턴스, Terraform state, 고정 IP, herdr — 만 다룬다.
 
 ## Terraform state 소유
 
@@ -25,11 +30,12 @@ cp terraform/migration/terraform.tfvars.example terraform/migration/terraform.tf
 TERRAFORM_DIR="$PWD/terraform/migration" ./scripts/util/provision-host.sh
 ```
 
-새 서버는 서비스 계정 기본값(`ubuntu`, sudo `nopasswd`)을 그대로 쓴다. `.env`에는
-`.env.example`의 비밀만 채운다.
+새 서버는 에이전트 계정 기본값(`AGENT_USER=ubuntu`, `AGENT_SUDO=nopasswd`)을 그대로 쓴다.
+`.env`에는 `.env.example`의 비밀만 채운다.
 
 01~07 설치 단계를 진행한다. Tailscale 새 노드는 고유한 `orca-host-tokyo-v2` 이름으로
-가입한다. 기존 Tailscale 머신 ID를 복사하지 않는다. Orca도 새 서버에서 새로 페어링한다.
+가입한다. 기존 Tailscale 머신 ID를 복사하지 않는다. herdr 는 페어링이 없다 — 새 서버의
+MagicDNS 이름으로 SSH 에 붙어 `herdr` 를 실행하면 된다(`./util/show-herdr-access.sh`).
 기존 `/home/orca`의 프로필과 인증은 옮기지 않으므로 `ubuntu`에서 CLI 인증을 다시 한다.
 
 ## 고정 IP 전환

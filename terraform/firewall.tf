@@ -54,8 +54,9 @@ locals {
   ports = var.phase == "build" ? local.ports_build : local.ports_final
 }
 
-# Orca의 6768과 입주 앱의 내부 포트는 의도적으로 여기에 없다.
-# Orca는 Tailscale Serve를, 공개 웹은 리버스 프록시가 받는 80/443만 사용한다.
+# 입주 앱의 내부 포트는 의도적으로 여기에 없다. herdr 는 포트를 열지 않고 SSH 로만 붙으며,
+# 공개 웹은 리버스 프록시가 받는 80/443만 사용한다.
+# (리소스 주소의 "orca" 는 Orca 시절 이름이다. 바꾸면 state 가 새 자원으로 보므로 그대로 둔다.)
 
 resource "aws_lightsail_instance_public_ports" "orca" {
   instance_name = aws_lightsail_instance.orca.name

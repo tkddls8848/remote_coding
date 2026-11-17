@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 호스트 설정 3/6 — Tailscale 사설망.
+# 호스트 설정 3/7 — Tailscale 사설망.
 #
-# Orca 포트는 Lightsail 공인 방화벽에 열지 않는다. 브라우저와 서버가 같은
-# tailnet에 있을 때만 tailscale0 경로로 접근한다.
+# 관리 PC 가 같은 tailnet 에 있으면 공인 IP 대신 MagicDNS 이름으로 SSH 에 붙는다
+# (herdr 접속 경로). 공인 22 는 관리자 IP /32 로만 열려 있어 관리 PC 의 네트워크가
+# 바뀌면 막히지만 tailnet 경로는 그대로다. herdr 는 포트를 따로 열지 않는다.
 
 . "$(dirname "${BASH_SOURCE[0]}")/../util/lib.sh"
 
@@ -80,5 +81,5 @@ ok "MagicDNS: $tailscale_dns"
 
 cat <<'TXT'
 관리 PC에도 Tailscale을 설치하고 같은 tailnet에 로그인해야 한다.
-다음: ./install/04-orca-server.sh
+다음: ./install/04-herdr-server.sh
 TXT

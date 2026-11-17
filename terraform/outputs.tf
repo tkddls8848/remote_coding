@@ -13,9 +13,9 @@ output "ssh_command" {
   value       = "ssh ubuntu@${local.host_ip}"
 }
 
-output "browser_access_command" {
-  description = "SSH로 접속해 최신 Orca 브라우저 URL을 표시하는 명령"
-  value       = "ssh ubuntu@${local.host_ip} 'sudo /home/ubuntu/remote-lightsail-scripts/scripts/util/show-orca-access.sh'"
+output "herdr_access_command" {
+  description = "SSH로 접속해 herdr 서버 상태와 접속 방법을 표시하는 명령"
+  value       = "ssh ubuntu@${local.host_ip} '/home/ubuntu/remote-lightsail-scripts/scripts/util/show-herdr-access.sh'"
 }
 
 output "phase" {
