@@ -22,6 +22,14 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/../util/lib.sh"
 
+# Paseo 통합 설치도 같은 계정·sudo·방화벽 정책을 재사용한다.
+ACCOUNT_ONLY=0
+case "${1:-}" in
+    --account-only) ACCOUNT_ONLY=1 ;;
+    '') ;;
+    *) die "지원하지 않는 옵션: $1" ;;
+esac
+
 need curl
 need file
 need jq
@@ -55,34 +63,6 @@ AGENT_BIN="$AGENT_HOME/.local/bin"
 HERDR_BIN="$AGENT_BIN/herdr"
 HERDR_CONFIG_DIR="$AGENT_HOME/.config/herdr"
 HERDR_SOCKET="$HERDR_CONFIG_DIR/herdr.sock"
-
-# 매 실행마다 선언적으로 맞춘다 (수동으로 바꾼 비밀번호는 재실행 때 되돌아간다).
-# 이 값으로 원격 로그인은 되지 않는다 — 06-vscode-remote.sh 가 이 계정의 SSH 비밀번호
-# 인증을 끈다. 다만 호스트를 입주 앱과 공유하므로, 약한 값이면 같은 호스트의 다른 계정이
-# `su` 로 넘어올 수 있다는 점은 감수하는 선택이다.
-if [ -n "$AGENT_USER_PASSWORD" ]; then
-    case "$AGENT_USER_PASSWORD" in
-        *$'\n'*|*$'\r'*) die "AGENT_USER_PASSWORD 에 줄바꿈이 들어 있다." ;;
-    esac
-    # 짧은 값은 같은 호스트의 다른 계정에 `su` 경로를 열어 준다 (docs/stability-plan.md 6.9).
-    # 생성 예: openssl rand -base64 32
-    if [ "${#AGENT_USER_PASSWORD}" -lt "$AGENT_USER_PASSWORD_MIN_LEN" ]; then
-        die "AGENT_USER_PASSWORD 가 너무 짧다 (${#AGENT_USER_PASSWORD}자, 최소 ${AGENT_USER_PASSWORD_MIN_LEN}자).
-  openssl rand -base64 32 로 만들거나 AGENT_USER_PASSWORD_MIN_LEN 을 낮출 것."
-    fi
-    say "$AGENT_USER 로컬 비밀번호 설정"
-    # 인자가 아니라 stdin 으로만 넘긴다. ps 목록이나 저널에 값이 남지 않는다.
-    printf '%s:%s\n' "$AGENT_USER" "$AGENT_USER_PASSWORD" | sudo chpasswd
-    ok "비밀번호 설정됨"
-
-    if sudo sshd -T -C "user=$AGENT_USER,host=localhost,addr=127.0.0.1" 2>/dev/null \
-        | grep -qix 'passwordauthentication yes'; then
-        warn "sshd 가 $AGENT_USER 의 비밀번호 인증을 아직 허용한다."
-        warn "./install/06-vscode-remote.sh 를 돌려 이 계정을 키 인증 전용으로 막을 것."
-    fi
-else
-    warn "AGENT_USER_PASSWORD 가 비어 있다 — 기존 비밀번호 상태를 변경하지 않는다."
-fi
 
 # --- 2. sudo 권한 -----------------------------------------------------------
 # 이 계정으로 붙은 사람과 에이전트가 호스트를 직접 관리할 수 있게 할지 결정한다.
@@ -123,11 +103,25 @@ Defaults iolog_dir=$SUDO_IO_LOG_DIR
 # 재생 자체는 다시 기록하지 않는다 (로그가 로그를 낳는다).
 Defaults!/usr/bin/sudoreplay       !log_output
 Defaults!/usr/local/bin/sudoreplay !log_output
+# chpasswd 는 stdin 으로 "계정:비밀번호"를 받는다. 그 입력을 로그에 평문으로 남기지 않는다.
+Defaults!/usr/sbin/chpasswd        !log_input
 SUDOLOG
         ok "sudo I/O 로깅 켜짐 ($SUDO_IO_LOG_DIR)"
+        # 보존 기간. 출력 전체를 남기므로 그냥 두면 디스크를 조용히 채운다.
+        # systemd-tmpfiles 가 매일 이 일수보다 오래된 기록을 지운다.
+        [[ "$SUDO_IO_LOG_RETENTION_DAYS" =~ ^[0-9]+$ ]] && [ "$SUDO_IO_LOG_RETENTION_DAYS" -ge 1 ] \
+            || die "SUDO_IO_LOG_RETENTION_DAYS 는 1 이상의 숫자여야 한다 (현재: $SUDO_IO_LOG_RETENTION_DAYS)."
+        case "$SUDO_IO_LOG_DIR" in
+            /var/log/*) ;;
+            *) die "SUDO_IO_LOG_DIR 는 /var/log 아래여야 한다 (현재: $SUDO_IO_LOG_DIR). 보존 정리가 그 경로를 지운다." ;;
+        esac
+        printf '# install/04-herdr-server.sh 가 생성. sudo I/O 로그 보존 기간.\nd %s 0700 root root %sd\n' \
+            "$SUDO_IO_LOG_DIR" "$SUDO_IO_LOG_RETENTION_DAYS" \
+            | sudo tee /etc/tmpfiles.d/agent-host-sudo-io.conf >/dev/null
+        ok "sudo I/O 로그 보존 ${SUDO_IO_LOG_RETENTION_DAYS}일"
         ;;
     off)
-        sudo rm -f "$sudo_log_file"
+        sudo rm -f "$sudo_log_file" /etc/tmpfiles.d/agent-host-sudo-io.conf
         warn "sudo I/O 로깅이 꺼져 있다 (SUDO_IO_LOG=off) — root 실행 내역이 남지 않는다."
         ;;
     *)
@@ -136,6 +130,59 @@ SUDOLOG
 esac
 # Orca 시절 이름의 같은 드롭인. 내용이 같으므로 새 이름 하나만 남긴다.
 sudo rm -f "$legacy_sudo_log_file"
+
+# --- 로컬 비밀번호 ----------------------------------------------------------
+# 매 실행마다 선언적으로 맞춘다 (수동으로 바꾼 비밀번호는 재실행 때 되돌아간다).
+# 무엇을 할지는 lib.sh 의 agent_password_action 이 정한다 — 기본은 "잠금"이다. 약한 비밀번호는
+# 같은 호스트의 다른 계정(웹 서버, 입주 앱)이 `su` 로 넘어와 그대로 root 가 되는 길이다.
+# 위의 sudo I/O 로그 설정 뒤에 둔다 — chpasswd 의 입력을 기록하지 않는 예외가 먼저 깔려야 한다.
+password_action="$(agent_password_action)"
+# `sshd -T | grep -q` 는 pipefail 아래에서 grep 이 먼저 끝나면 sshd 가 SIGPIPE 로 죽어
+# 결과가 뒤집힐 수 있다. 한 번 받아 두고 본다.
+sshd_effective="$(sudo sshd -T 2>/dev/null || true)"
+case "$password_action" in
+    set)
+        say "$AGENT_USER 로컬 비밀번호 설정"
+        # 인자가 아니라 stdin 으로만 넘긴다 — ps 목록이나 저널에 값이 남지 않는다. sudo I/O
+        # 로그에도 남지 않게, 위 드롭인이 chpasswd 의 입력 기록을 끈다.
+        printf '%s:%s\n' "$AGENT_USER" "$AGENT_USER_PASSWORD" | sudo chpasswd
+        ok "비밀번호 설정됨"
+        agent_effective="$(sudo sshd -T -C "user=$AGENT_USER,host=localhost,addr=127.0.0.1" 2>/dev/null || true)"
+        if grep -qix 'passwordauthentication yes' <<<"$agent_effective"; then
+            warn "sshd 가 $AGENT_USER 의 비밀번호 인증을 아직 허용한다."
+            warn "./install/09-host-hardening.sh 를 돌려 SSH 를 키 인증 전용으로 막을 것."
+        fi
+        ;;
+    lock)
+        # 비밀번호가 잠긴 계정의 공개키 로그인은 PAM 을 거칠 때만 허용된다. UsePAM 이 꺼진
+        # sshd 에서 잠그면 이 계정으로 SSH 가 막히므로 그 경우에는 건드리지 않는다.
+        # Lightsail 의 인증서 CA(TrustedUserCAKeys, 브라우저 SSH)는 ubuntu 로만 들어온다 —
+        # 다른 계정은 authorized_keys 가 있어야 "들어올 길이 있다"고 본다.
+        key_path_exists=0
+        if sudo test -s "$AGENT_HOME/.ssh/authorized_keys"; then
+            key_path_exists=1
+        elif [ "$AGENT_USER" = ubuntu ] && grep -qiE '^trustedusercakeys /' <<<"$sshd_effective"; then
+            key_path_exists=1
+        fi
+        if [ "$(sudo passwd -S "$AGENT_USER" | awk '{print $2}')" = L ]; then
+            ok "$AGENT_USER 비밀번호 잠김 (SSH 는 공개키로만)"
+        elif ! grep -qix 'usepam yes' <<<"$sshd_effective"; then
+            warn "sshd 의 UsePAM 이 꺼져 있어 비밀번호를 잠그지 않았다 (잠그면 공개키 로그인도 막힌다)."
+        elif [ "$key_path_exists" -ne 1 ]; then
+            warn "$AGENT_USER 에 등록된 공개키가 없어 비밀번호를 잠그지 않았다 (./install/06-vscode-remote.sh 뒤 다시 실행)."
+        else
+            say "$AGENT_USER 비밀번호 잠금"
+            sudo passwd -l "$AGENT_USER" >/dev/null
+            ok "비밀번호 잠금 — SSH 공개키 로그인은 그대로다"
+        fi
+        ;;
+    keep)
+        warn "$AGENT_USER 의 기존 비밀번호 상태를 변경하지 않는다."
+        ;;
+    *)
+        die "비밀번호 정책을 정하지 못했다."
+        ;;
+esac
 
 # --- sudo 권한 정책 ---------------------------------------------------------
 case "$AGENT_SUDO" in
@@ -205,6 +252,19 @@ SUDOERS
         ;;
 esac
 
+# 좁힌 정책이 실제로 좁혀졌는지 본다. Ubuntu 클라우드 이미지는
+# /etc/sudoers.d/90-cloud-init-users 로 ubuntu 에 NOPASSWD:ALL 을 주고, sudoers 는 나중에 읽힌
+# 줄이 이긴다. 에이전트 계정이 ubuntu 인 채로 whitelist·password·off 를 선언하면 위 드롭인은
+# 효력이 없다 — 선언과 실제가 어긋난 채로 조용히 지나가지 않게 알린다.
+if [ "$AGENT_SUDO" != nopasswd ]; then
+    effective_sudo="$(sudo -l -U "$AGENT_USER" 2>/dev/null || true)"
+    if grep -q 'NOPASSWD: ALL' <<<"$effective_sudo"; then
+        warn "AGENT_SUDO=$AGENT_SUDO 인데 $AGENT_USER 는 여전히 비밀번호 없이 무엇이든 root 로 실행한다."
+        warn "  다른 sudoers 파일(클라우드 이미지의 /etc/sudoers.d/90-cloud-init-users 등)이 이 정책을 덮는다."
+        warn "  에이전트를 별도 계정(AGENT_USER)으로 분리해야 이 정책이 실제로 걸린다."
+    fi
+fi
+
 sudo install -d -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0750 "$AGENT_HOME/workspace"
 
 # --- 3. 호스트 방화벽 -------------------------------------------------------
@@ -215,7 +275,22 @@ sudo ufw default deny incoming >/dev/null
 sudo ufw default allow outgoing >/dev/null
 sudo ufw logging low >/dev/null
 sudo ufw allow 22/tcp comment 'SSH; outer Lightsail firewall restricts source' >/dev/null
+# 이미 공개 웹을 서비스 중인 호스트에서 방화벽을 처음 켜면 80/443 이 그 자리에서 막힌다.
+# loopback · Tailscale 주소 밖에서 그 포트를 듣는 서비스(입주 앱의 리버스 프록시)가 있으면
+# 규칙을 함께 둔다. 새로 여는 것이 아니다 — 누가 들어올 수 있는지는 바깥의 Lightsail
+# 방화벽(enable_public_web)이 정한다. 이미 있는 규칙이면 ufw 가 건너뛴다.
+for web_port in 80 443; do
+    if [ -n "$(sudo ss -H -tln "sport = :$web_port" 2>/dev/null | unexpected_listeners "")" ]; then
+        sudo ufw allow "$web_port/tcp" comment 'public web; outer Lightsail firewall decides exposure' >/dev/null
+        ok "호스트 방화벽: 서비스 중인 $web_port/tcp 유지"
+    fi
+done
 sudo ufw --force enable >/dev/null
+
+if [ "$ACCOUNT_ONLY" = 1 ]; then
+    ok "계정·sudo·호스트 방화벽 설정 완료"
+    exit 0
+fi
 
 # --- 4. herdr 바이너리 ------------------------------------------------------
 # 에이전트 계정 소유로 ~/.local/bin/herdr 에 둔다. herdr 공식 설치기(herdr.dev/install.sh)도
@@ -320,6 +395,8 @@ hardening=""
 case "$AGENT_SUDO" in
     off)
         hardening="NoNewPrivileges=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
 ProtectSystem=full
 ProtectHome=read-only
 ReadWritePaths=$AGENT_HOME
@@ -330,7 +407,9 @@ ProtectKernelModules=true"
         ;;
     *)
         hardening="# NoNewPrivileges / ProtectSystem / ProtectHome 은 AGENT_SUDO=off 일 때만 켠다.
-# sudo 를 쓰는 현행 구성에서 켜면 에이전트의 호스트 관리 경로가 막힌다 (6.4)."
+# sudo 를 쓰는 현행 구성에서 켜면 에이전트의 호스트 관리 경로가 막힌다 (6.4).
+# RestrictSUIDSGID / RestrictRealtime 같은 seccomp 계열 옵션도 여기서는 켜지 않는다 —
+# User= 가 있는 유닛에서는 systemd 가 NoNewPrivileges=yes 를 함께 건다 (systemd.exec(5))."
         ok "유닛 하드닝: 기본 (AGENT_SUDO=$AGENT_SUDO — sudo 경로와 충돌하는 항목은 제외)"
         ;;
 esac
@@ -371,8 +450,6 @@ Restart=on-failure
 RestartSec=5
 # PrivateTmp 는 켜지 않는다. \`herdr --remote\` 의 이미지 붙여넣기는 SSH 쪽에서 /tmp 에 파일을
 # 쓰고 패널 안의 에이전트가 그 경로를 읽는다 — /tmp 가 갈라지면 파일이 보이지 않는다.
-RestrictSUIDSGID=true
-RestrictRealtime=true
 ProtectControlGroups=true
 $hardening
 

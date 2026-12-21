@@ -5,7 +5,10 @@
 terraform {
   # S3 네이티브 잠금(use_lockfile)을 쓰려면 실행 환경이 1.10 이상이어야 한다.
   # 로컬 state 로만 쓸 때는 1.5.0 이상이면 된다.
-  required_version = ">= 1.5.0"
+  # 상한을 둔다 — 메이저가 바뀌면 state 형식과 provider 프로토콜이 함께 바뀔 수 있고, 새
+  # 메이저로 한 번 쓴 state 는 이전 판으로 되돌려 읽지 못한다. 올릴 때는 여기를 의식적으로 고친다.
+  # provider 판은 .terraform.lock.hcl 이 고정한다 (올릴 때만 terraform init -upgrade).
+  required_version = ">= 1.5.0, < 2.0.0"
 
   required_providers {
     aws = {

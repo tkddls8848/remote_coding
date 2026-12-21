@@ -7,6 +7,7 @@ backup/
 .env
 .env.*
 !/.env.example
+/.stock-chatbot.env
 *.pem
 *.key
 *-pairing*.txt
@@ -56,3 +57,8 @@ gpu-art/terraform/*.tfplan
 
 # 파이썬 바이트코드
 __pycache__/
+.migration-private/
+
+# 운영 서버 전환 기록 — 사설 IP · tailnet 이름 · 서버 ID 가 들어 있다. 공개 저장소에 올리지 않고
+# 관리 PC 에만 둔다.
+docs/*-cutover-*.md

@@ -26,7 +26,7 @@ AGENT_GROUP="$(id -gn "$AGENT_USER")"
 # 서버 측 부트스트랩은 tar 아카이브를 내려받아 푼다. Node는 번들이라 별도 설치가 없다.
 say "VS Code Server 전제 패키지"
 export DEBIAN_FRONTEND=noninteractive
-sudo apt-get install -y -qq curl wget tar
+retry 3 apt_get install -y -qq curl wget tar || die "VS Code Server 전제 패키지 설치가 3회 모두 실패했다."
 ok "curl / wget / tar"
 
 # --- 2. 로그인 셸 -----------------------------------------------------------
@@ -244,5 +244,6 @@ sudo chmod 0600 "$BASELINE_DIR/agent-authorized-keys.sha256"
 ok "authorized_keys 기준값 기록"
 
 echo
-echo "다음: ./install/07-monitoring.sh"
+echo "다음: ./install/09-host-hardening.sh  (sshd 전역 정책 — 전 계정 키 인증 전용)"
+echo "      ./install/07-monitoring.sh"
 echo "점검: ./util/verify-host.sh"

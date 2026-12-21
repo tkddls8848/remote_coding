@@ -1,6 +1,6 @@
 # Separate state: never rename/replace the existing production instance in its state.
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.5.0, < 2.0.0"
 }
 
 variable "ssh_public_key_path" {

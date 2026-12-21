@@ -21,9 +21,11 @@ exec 9>/tmp/idle-guard.lock
 flock -n 9 || exit 0
 
 gql() {   # gql <mutation> — 결과를 찍는다
-    python3 - "$1" "$POD" "$KEY" <<'PY'
-import json, sys, urllib.request
-m, pod, key = sys.argv[1:]
+    # 키는 인자가 아니라 환경 변수로 넘긴다 — 인자는 팟 안의 `ps` 목록에 그대로 보인다.
+    IDLE_GUARD_KEY="$KEY" python3 - "$1" "$POD" <<'PY'
+import json, os, sys, urllib.request
+m, pod = sys.argv[1:]
+key = os.environ['IDLE_GUARD_KEY']
 q = 'mutation { %s(input: {podId: "%s"}) %s }' % (m, pod, '{ id }' if m == 'podStop' else '')
 req = urllib.request.Request('https://api.runpod.io/graphql', data=json.dumps({'query': q}).encode(),
                             headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key, 'User-Agent': 'art-gpu/1.0'})

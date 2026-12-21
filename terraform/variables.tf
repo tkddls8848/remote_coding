@@ -19,6 +19,12 @@ variable "instance_name" {
   description = "Lightsail 인스턴스 이름"
   type        = string
   default     = "orca-host-tokyo"
+
+  # 이 이름은 고정 IP·키페어 이름의 접두사이자 Tailscale 호스트 이름(MagicDNS)이 된다.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", var.instance_name))
+    error_message = "instance_name 은 영문·숫자·하이픈만 쓰고(63자 이하) 하이픈으로 시작하거나 끝날 수 없다."
+  }
 }
 
 variable "bundle_id" {
@@ -28,9 +34,16 @@ variable "bundle_id" {
 }
 
 variable "blueprint_id" {
-  description = "OS 이미지"
+  description = "OS 이미지. scripts/install/ 은 Ubuntu 24.04 이상에서만 검증했다 (lib.sh 의 SUPPORTED_UBUNTU_MIN)."
   type        = string
   default     = "ubuntu_24_04"
+
+  # 다른 배포판 이미지로 만들면 인스턴스는 뜨지만 설치 스크립트가 첫 단계에서 멈춘다.
+  # 인스턴스를 만들기 전에 여기서 거른다. (이미 만든 인스턴스의 이 값을 바꾸면 교체된다.)
+  validation {
+    condition     = can(regex("^ubuntu_(2[4-9]|[3-9][0-9])_04$", var.blueprint_id))
+    error_message = "blueprint_id 는 ubuntu_24_04 이상의 Ubuntu LTS 이미지여야 한다 (설치 스크립트의 지원 범위)."
+  }
 }
 
 variable "key_pair_name" {
@@ -89,6 +102,12 @@ variable "my_ip" {
     condition     = var.my_ip == "" || can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", var.my_ip))
     error_message = "my_ip 는 비우거나 203.0.113.10 형식의 IPv4 주소여야 한다."
   }
+
+  # 모양만 맞고 주소가 아닌 값(999.1.1.1)은 apply 도중 API 오류로 드러난다. 그 전에 거른다.
+  validation {
+    condition     = var.my_ip == "" || can(cidrhost("${var.my_ip}/32", 0))
+    error_message = "my_ip 가 유효한 IPv4 주소가 아니다 (각 자리는 0~255)."
+  }
 }
 
 variable "admin_cidrs" {
@@ -117,6 +136,15 @@ variable "admin_cidrs" {
   validation {
     condition     = !contains(var.admin_cidrs, "0.0.0.0/0")
     error_message = "admin_cidrs 에 0.0.0.0/0 은 둘 수 없다. SSH 를 인터넷 전체에 여는 것이다."
+  }
+
+  # 0.0.0.0/0 만 막으면 0.0.0.0/1 + 128.0.0.0/1 처럼 쪼갠 값이 그대로 통과한다. 관리자 접속
+  # 위치는 /16 보다 넓을 이유가 없다 — 그보다 넓은 대역은 사실상 인터넷 공개다.
+  validation {
+    condition = alltrue([
+      for c in var.admin_cidrs : can(cidrhost(c, 0)) && try(tonumber(split("/", c)[1]) >= 16, false)
+    ])
+    error_message = "admin_cidrs 의 각 항목은 유효한 IPv4 CIDR 이고 /16 이상으로 좁아야 한다 (예: 203.0.113.10/32)."
   }
 }
 

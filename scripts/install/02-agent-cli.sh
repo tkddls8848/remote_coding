@@ -32,6 +32,19 @@ need curl
 
 OWNER="$AGENT_USER"
 [[ "$OWNER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "AGENT_USER 형식이 잘못되었다: $OWNER"
+
+# 버전 값은 설치기 인자와 `npm i pkg@값` 에 그대로 들어간다. 버전처럼 생기지 않은 값(URL,
+# git 주소, 옵션)은 .env 가 잘못 적혔거나 오염된 것이므로 설치 명령에 닿기 전에 멈춘다.
+valid_version "$CLAUDE_CODE_VERSION" \
+    || die "CLAUDE_CODE_VERSION 은 latest | stable | 1.2.3 형식이어야 한다 (현재: $CLAUDE_CODE_VERSION)."
+valid_version "$CODEX_VERSION" && [ "$CODEX_VERSION" != stable ] \
+    || die "CODEX_VERSION 은 latest 또는 0.172.0 같은 정확한 버전이어야 한다 (현재: $CODEX_VERSION)."
+CLAUDE_CODE_VERSION="${CLAUDE_CODE_VERSION#v}"
+CODEX_VERSION="${CODEX_VERSION#v}"
+# Codex 는 Node 위에서 돈다. 낮은 Node 에 설치하면 설치는 되고 실행에서 깨진다.
+node_major="$(node -v | sed -n -E 's/^v([0-9]+)\..*/\1/p')"
+[ "${node_major:-0}" -ge "$NODE_MAJOR" ] \
+    || die "Node $(node -v) 는 너무 낮다 (필요: $NODE_MAJOR 이상). ./install/01-host-base.sh 를 다시 실행할 것."
 # 기본값 ubuntu 는 이미 있다. 다른 계정을 쓰면 여기서 만든다 — 04-herdr-server.sh 가 그
 # 계정의 CLI 에 herdr 통합을 걸어야 하므로 이 스크립트가 먼저 돈다. 비밀번호·sudo 정책은
 # 04-herdr-server.sh 가 정한다.
@@ -87,7 +100,7 @@ purge_system_install @openai/codex codex
 # --- 2. 서비스 계정 홈의 소유권 복구 ------------------------------------------
 # `sudo npm …`, `sudo claude update` 를 한 번이라도 실행했다면 홈 아래에 root 소유 파일이
 # 남아 그 계정의 npm·CLI 가 EACCES 로 실패한다.
-for path in .npm .npmrc .local .claude .claude.json .codex .cache/claude .config/claude; do
+for path in .npm .npmrc .local .claude .claude.json .codex .cache/claude .config/claude .paseo; do
     target="$OWNER_HOME/$path"
     sudo test -e "$target" || continue
     if [ -n "$(sudo find "$target" ! -user "$OWNER" -print -quit 2>/dev/null)" ]; then
@@ -195,6 +208,16 @@ for bin in claude codex; do
     [ "$owner" = "$OWNER" ] || die "$bin 의 실제 파일($resolved)이 $owner 소유다. '$OWNER' 소유여야 한다."
     ok "$bin → $resolved ($owner 소유)"
 done
+
+# 실행 파일 소유권만으로는 업데이트 가능 여부를 알 수 없다. npm 캐시와
+# 바이너리를 교체할 상위 디렉터리도 실제 ubuntu 쓰기로 검사한다.
+as_owner npm config set cache "$OWNER_HOME/.npm" --location=user
+as_owner mkdir -p "$OWNER_HOME/.npm"
+for path in "$OWNER_BIN" "$OWNER_HOME/.local/lib/node_modules" "$OWNER_HOME/.npm"; do
+    as_owner bash -c 'probe=$(mktemp "$1/.write-check.XXXXXX") && rm -f "$probe"' bash "$path" \
+        || die "업데이트 경로에 쓰기 권한이 없다: $path"
+done
+[ "$(as_owner npm prefix -g)" = "$OWNER_HOME/.local" ] || die "npm 전역 경로가 ubuntu 홈이 아니다."
 
 if [ "$CLAUDE_CODE_VERSION" = latest ] || [ "$CODEX_VERSION" = latest ]; then
     warn "버전이 latest 다. 배포를 재현 가능하게 하려면 .env 에 정확한 버전을 적는다:"

@@ -45,8 +45,9 @@ if [ "$installed" = "$latest" ]; then
 fi
 
 warn "새 버전이 있다: $installed → $latest"
-if [ "$NOTIFY" = 1 ] && [ -x "$NOTIFY_BIN" ]; then
-    "$NOTIFY_BIN" info "herdr 새 버전: $installed → $latest"
+if [ "$NOTIFY" = 1 ]; then
+    # 웹훅 설정은 root 만 읽는다 — lib.sh 의 notify 가 필요하면 sudo 로 올려 부른다.
+    notify info "herdr 새 버전: $installed → $latest"
 fi
 
 cat <<TXT

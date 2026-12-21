@@ -199,6 +199,9 @@ else
     ok "현재 프로세스에서 예상 밖 오류 없음"
 fi
 
+# 에이전트 서버 종류와 무관한 보안 기준선 (sshd 전역 정책, 노출된 리스너, 패치, 드리프트).
+bash "$UTIL_DIR/verify-security.sh" || fail=1
+
 echo
 [ "$fail" -eq 0 ] && ok "서버 점검 통과" || warn "실패 항목이 있다 (위 참고)"
 

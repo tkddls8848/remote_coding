@@ -20,13 +20,26 @@ else
     codename="${VERSION_CODENAME:-}"
     [ -n "$codename" ] || die "Ubuntu VERSION_CODENAME을 찾지 못했다."
 
+    [[ "$codename" =~ ^[a-z]+$ ]] || die "Ubuntu VERSION_CODENAME 형식이 예상과 다르다: $codename"
+
     say "Tailscale 공식 APT 저장소 등록 ($codename)"
-    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${codename}.noarmor.gpg" \
-        | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
-    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${codename}.tailscale-keyring.list" \
-        | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
-    sudo apt-get update -qq
-    sudo apt-get install -y -qq tailscale
+    # 내려받다 끊긴 파일이 키·저장소 자리에 놓이지 않게, 임시 파일로 받아 내용을 확인한 뒤 옮긴다.
+    # 저장소 줄은 signed-by 로 이 키만 믿어야 한다 — 그렇지 않은 줄은 등록하지 않는다.
+    ts_tmp="$(mktemp -d)"
+    trap 'rm -rf "$ts_tmp"' EXIT
+    fetch_ts_key()  { curl -fsSL --retry 3 -o "$ts_tmp/key.gpg" "https://pkgs.tailscale.com/stable/ubuntu/${codename}.noarmor.gpg"; }
+    fetch_ts_list() { curl -fsSL --retry 3 -o "$ts_tmp/tailscale.list" "https://pkgs.tailscale.com/stable/ubuntu/${codename}.tailscale-keyring.list"; }
+    retry 3 fetch_ts_key  || die "Tailscale 서명 키를 내려받지 못했다."
+    retry 3 fetch_ts_list || die "Tailscale 저장소 정의를 내려받지 못했다."
+    [ -s "$ts_tmp/key.gpg" ] || die "Tailscale 서명 키가 비어 있다."
+    grep -qE '^deb \[signed-by=/usr/share/keyrings/tailscale-archive-keyring\.gpg\] https://pkgs\.tailscale\.com/' "$ts_tmp/tailscale.list" \
+        || die "Tailscale 저장소 정의가 예상한 형식이 아니다 (signed-by 가 없거나 주소가 다르다). 등록하지 않았다."
+    sudo install -o root -g root -m 0644 "$ts_tmp/key.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+    sudo install -o root -g root -m 0644 "$ts_tmp/tailscale.list" /etc/apt/sources.list.d/tailscale.list
+    rm -rf "$ts_tmp"
+    trap - EXIT
+    retry 3 apt_get update -qq || die "apt-get update 가 3회 모두 실패했다."
+    retry 3 apt_get install -y -qq tailscale || die "Tailscale 설치가 3회 모두 실패했다."
 fi
 
 sudo systemctl enable --now tailscaled
@@ -53,7 +66,9 @@ fi
 
 tailscale_ip=""
 for _ in $(seq 1 30); do
-    tailscale_ip="$(tailscale ip -4 2>/dev/null | head -1)"
+    # 아직 주소가 없으면 tailscale 이 0 이 아닌 값으로 끝난다. pipefail 아래에서 그 실패가
+    # 스크립트를 끝내면 30번 기다리는 이 루프가 첫 바퀴에서 죽는다.
+    tailscale_ip="$(tailscale ip -4 2>/dev/null | head -1 || true)"
     [ -z "$tailscale_ip" ] || break
     sleep 1
 done
