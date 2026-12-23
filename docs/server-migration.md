@@ -1,5 +1,10 @@
 # 기존 Lightsail → ubuntu 통합 서버 이관
 
+> **지난 이관(2026-09-23)의 기록이다.** 2026-11-27 에 운영을 다시 `stock-chatbot-paseo-tokyo`(Paseo)로
+> 옮겼고 운영 고정 IP 도 그 인스턴스에 붙어 있다. 아래 `orca-host-tokyo-v2` 는 정지한 채 보존한다.
+> 지금의 state 소유 관계는 [`terraform/README.md`](../terraform/README.md) 의 "state 는 셋으로 나뉘어
+> 있다"에 있다.
+
 2026-09-23 KST 전환 완료: `orca-host-tokyo-v2`가 기존 운영 고정 IP를 사용한다.
 새 Orca 주소 `https://orca-host-tokyo-v2.<tailnet>.ts.net/web-index.html`의 HTTP 200을
 확인했다. Orca는 `ubuntu` 계정으로 실행한다. 기존 서버는 롤백용으로 보존하며, 새 서버의

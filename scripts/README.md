@@ -48,8 +48,8 @@ sudo -u ubuntu -H /bin/bash -c 'cd "$HOME" && exec gh auth login'
 - `05-repos.sh`: `/home/ubuntu/workspace`에 에이전트 계정으로 저장소 클론.
   **여기 등록되는 저장소가 이 호스트의 신뢰경계다** — 에이전트는 그 코드의 README·설정·빌드
   스크립트를 읽고 명령을 실행하며, 의존성 설치 한 번이 곧 임의 코드 실행이다. 그래서 실제
-  작업 대상만 `REPOS`에 공백으로 나열하는 것을 권장한다(`REPOS="gong-go homepage"`).
-  `REPOS=all`이면 `GITHUB_OWNER`의 저장소를 `gh`로 열거하되 **포크와 보관됨은 기본으로 뺀다**
+  작업 대상만 `REPOS`에 공백으로 나열해야 한다(`REPOS="gong-go homepage"`). 비어 있으면 멈춘다.
+  `REPOS=all`을 직접 적으면 `GITHUB_OWNER`의 저장소를 `gh`로 열거하되 **포크와 보관됨은 기본으로 뺀다**
   (`REPOS_INCLUDE_FORKS=1` / `REPOS_INCLUDE_ARCHIVED=1`로 다시 넣을 수 있다). 포크는 제3자가
   쓴 코드다. 토큰에 `repo` 스코프가 필요하며 없으면 중단한다. 몇 개만 빼려면 `REPOS_EXCLUDE`를
   쓴다. 이미 클론된 저장소는 다시 클론하지 않고 `git fetch`만 한다. herdr 에는 저장소 등록
@@ -136,6 +136,8 @@ herdr 는 포트를 열지 않는다. 웹 UI도, 비밀번호처럼 다룰 페�
 패널 프로세스는 끝나고 레이아웃과 통합된 Claude Code·Codex 대화는 복원된다.
 
 ## Orca 에서 옮기기
+
+현재 운영 호스트는 Paseo 라 해당하지 않는다(2026-11-27 전환). 참고용으로 남긴다.
 
 Orca 로 떠 있는 서버는 `backup-host.sh` → `retire-orca.sh`(계획) → `retire-orca.sh --yes` →
 `02` → `04` → `06` → `07` → `verify-host.sh` 순서로 옮긴다. 전체 절차와 주의점은 최상위

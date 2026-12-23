@@ -28,7 +28,11 @@
 
 terraform {
   backend "s3" {
-    bucket       = "CHANGE-ME-orca-tfstate"
+    bucket = "CHANGE-ME-orca-tfstate"
+    # 디렉터리마다 다르게 적는다. 같은 key 를 쓰면 한 state 가 다른 state 를 덮는다.
+    #   terraform/              remote_coding/terraform.tfstate
+    #   terraform/migration/    remote_coding/migration/terraform.tfstate
+    #   terraform/paseo-tokyo/  remote_coding/paseo-tokyo/terraform.tfstate
     key          = "remote_coding/terraform.tfstate"
     region       = "ap-northeast-1"
     encrypt      = true

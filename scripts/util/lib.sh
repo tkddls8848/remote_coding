@@ -161,7 +161,9 @@ ALLOWED_PUBLIC_TCP_PORTS="${ALLOWED_PUBLIC_TCP_PORTS:-22 80 443}"
 # --- 저장소 클론 신뢰경계 ---------------------------------------------------
 # 클론할 저장소(공백 구분). 이 목록이 호스트의 신뢰경계다 — 실제 작업 대상만 적는 것을
 # 권장한다(REPOS="gong-go homepage"). all 이면 GITHUB_OWNER 의 저장소를 gh 로 열거한다.
-REPOS="${REPOS:-all}"
+# 기본값은 없다. 선언하지 않으면 05-repos.sh 가 멈춘다 — 예전 기본값 all 은 신뢰경계를 사람이
+# 아니라 GitHub 계정 상태가 정하게 했다 (docs/stability-plan.md 6.2). 필요하면 all 을 직접 적는다.
+REPOS="${REPOS:-}"
 GITHUB_OWNER="${GITHUB_OWNER:-tkddls8848}"
 # REPOS=all 열거에 포크를 포함할지. 포크는 제3자가 쓴 코드이고 에이전트는 그것을 읽고
 # 명령을 실행한다. 기본은 제외다. docs/stability-plan.md 6.2.

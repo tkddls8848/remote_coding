@@ -9,7 +9,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../util/lib.sh"
 
 : "${GITHUB_OWNER:?.env 에 GITHUB_OWNER 가 없다}"
-REPOS="${REPOS:-all}"
+[ -n "${REPOS//[[:space:]]/}" ] || die "REPOS 가 비어 있다. 클론할 저장소가 이 호스트의 신뢰경계이므로 직접 선언해야 한다.
+  로컬 .env 에 작업 대상만 적고 util/sync-host.sh 를 다시 돌린다:  REPOS=\"gong-go homepage\"
+  계정의 저장소를 전부 가져오려면 REPOS=all 을 직접 적는다 (권장하지 않는다)."
 REPOS_EXCLUDE="${REPOS_EXCLUDE:-}"
 REPOS_LIMIT="${REPOS_LIMIT:-300}"
 

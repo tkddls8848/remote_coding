@@ -308,6 +308,18 @@ as_agent() {
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("UNEXPECTED_MUTATION", result.stdout)
 
+    def test_repository_trust_boundary_must_be_declared(self):
+        for name in ("lib.sh",):
+            shutil.copy(ROOT / "scripts/util" / name, self.scripts / "util")
+        shutil.copy(ROOT / "scripts/install/05-repos.sh", self.scripts / "install")
+        for value in (None, "", "   "):
+            self.env.pop("REPOS", None)
+            if value is not None:
+                self.env["REPOS"] = value
+            result = self.run_script("install/05-repos.sh")
+            self.assertEqual(result.returncode, 1, repr(value))
+            self.assertIn("REPOS", result.stderr)
+
     # --- local provisioning ---------------------------------------------------
 
     def test_missing_app_env_stops_before_terraform(self):

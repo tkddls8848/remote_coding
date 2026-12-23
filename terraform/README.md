@@ -49,11 +49,17 @@ AutoSnapshot 애드온에는 `lightsail:EnableAddOn` 이 필요하다. 이 권�
 | 계약 값 | 현재 | 읽는 법 |
 |---|---|---|
 | 리전 / AZ | `ap-northeast-1` / `ap-northeast-1a` | `terraform output -raw region`, `-raw availability_zone` |
-| 인스턴스 이름 | `orca-host-tokyo` | `terraform output -raw instance_name` |
+| 인스턴스 이름 | `stock-chatbot-paseo-tokyo` | `terraform -chdir=terraform/paseo-tokyo output -raw instance_name` |
 | 자동 스냅샷 시각 | 매일 19:00 UTC | `terraform output -raw auto_snapshot_time_utc` |
 | 공개 웹 80/443 | `enable_public_web` | `terraform output -raw public_web_enabled` |
 | 호스트 타임존 | `UTC` | `scripts/util/lib.sh` 의 `HOST_TIMEZONE` 기본값 |
-| 입주 앱 배치 | `/srv/<앱>`, 앱 전용 시스템 계정 | 앱 저장소가 소유 |
+| 실행 계정 | `ubuntu` 단일 계정 (에이전트와 입주 앱이 함께 쓴다) | `scripts/util/lib.sh` 의 `AGENT_USER` |
+| 에이전트 런타임 | Paseo (`paseo-server.service`) | `docs/paseo-stock-chatbot.md` |
+| 입주 앱 배치 | `/srv/<앱>` | 앱 저장소가 소유 |
+
+운영 인스턴스의 state 는 `terraform/paseo-tokyo/` 다. 위 표에서 `-chdir` 를 적지 않은 output 도 그
+디렉터리에서 읽는다. output 이 아직 state 에 없으면(추가된 뒤 apply 전) 같은 값이
+`terraform/paseo-tokyo/main.tf` 에 적혀 있다.
 
 앱의 데이터 백업은 자동 스냅샷 시각보다 앞에 끝낸다(현재 `stock_chatbot` 은 18:00 UTC).
 호스트 타임존이 UTC 이므로 앱의 `cron.d` 시각도 UTC 로 읽힌다 — 타임존을 선언할 수 있는
@@ -107,24 +113,54 @@ Lightsail 자동 스냅샷은 **최근 7일치만 보관**하고 그보다 오�
 
 ## Remote backend (state)
 
-기본값은 로컬 `terraform.tfstate` 다. 이 파일에는 SSH 공개키·IP·리소스 ID 가 들어 있고,
-관리 PC 를 잃거나 초기화하면 인프라 상태도 함께 사라진다. 두 곳에서 동시에 `apply` 하면
-state 가 충돌해 리소스가 중복 생성된다 (`docs/stability-plan.md` 3.1).
+### state 는 셋으로 나뉘어 있다
 
-S3 로 옮기려면 `backend.tf.example` 을 `backend.tf` 로 복사해 버킷 이름을 채운 뒤 한 번
-마이그레이션한다.
+| 디렉터리 | 소유하는 것 | 상태 |
+|---|---|---|
+| `terraform/` | 첫 인스턴스 `orca-host-tokyo`, **운영 고정 IP** | IP 를 계속 소유한다. 이 state 를 destroy 하면 운영 IP 가 풀린다 |
+| `terraform/migration/` | `orca-host-tokyo-v2` | 2026-11-27 부터 정지·보존 |
+| `terraform/paseo-tokyo/` | `stock-chatbot-paseo-tokyo` | **현재 운영** |
 
-```powershell
-Copy-Item .\terraform\backend.tf.example .\terraform\backend.tf
-terraform -chdir=terraform init -migrate-state
-```
+셋 다 `apply` 한 PC 의 로컬 파일이다. 한 PC 에 셋이 모두 있다고 가정하지 않는다 — state 파일이
+없는 디렉터리에서 `apply` 하면 Terraform 은 자원이 없다고 보고 **새로 만들려 한다.** `apply` 전에
+`terraform -chdir=<디렉터리> state list` 가 비어 있지 않은지 확인한다.
 
-잠금은 S3 네이티브 `use_lockfile = true` 로 한다 — **DynamoDB 테이블은 필요 없다.**
-다만 실행 환경의 Terraform 이 1.10 이상이어야 한다(`terraform version`). 1.10 미만을
-써야 하면 `use_lockfile` 대신 `dynamodb_table` 을 둔다.
+> **고정 IP 주의.** 운영 IP 는 2026-11-27 에 AWS CLI 로 새 인스턴스에 옮겼다. `terraform/` state 를 가진
+> PC 의 `terraform.tfvars` 에 아래 값이 없으면, 그곳의 다음 `apply` 가 운영 IP 를 옛 인스턴스로
+> 되돌려 서비스가 끊긴다.
+>
+> ```hcl
+> static_ip_target_instance_name = "stock-chatbot-paseo-tokyo"
+> ```
 
-마이그레이션이 끝나면 로컬 `terraform.tfstate*` 를 지운다. `.gitignore` 에 이미 들어 있지만
-파일 자체에 민감 정보가 남아 있다.
+### S3 로 모으기
+
+state 에는 SSH 공개키·IP·리소스 ID 가 들어 있고, PC 를 잃으면 함께 사라진다. 두 곳에서 동시에
+`apply` 하면 충돌해 리소스가 중복 생성된다 (`docs/stability-plan.md` 3.1). 버킷 하나에 디렉터리마다
+다른 `key` 로 모은다. **`key` 가 같으면 한 state 가 다른 state 를 덮는다.**
+
+1. `backend.tf.example` 의 주석대로 버킷을 한 번 만든다(버저닝·암호화·공개 차단).
+2. 각 디렉터리의 state 파일을 **가진 PC 에서** 그 디렉터리로 `backend.tf` 를 복사하고 `key` 를 표대로 고친다.
+
+   | 디렉터리 | `key` |
+   |---|---|
+   | `terraform/` | `remote_coding/terraform.tfstate` |
+   | `terraform/migration/` | `remote_coding/migration/terraform.tfstate` |
+   | `terraform/paseo-tokyo/` | `remote_coding/paseo-tokyo/terraform.tfstate` |
+
+3. 옮기고 확인한다. 자원 목록이 옮기기 전과 같고 `plan` 에 뜻밖의 변경이 없어야 한다.
+
+   ```powershell
+   Copy-Item .\terraform\backend.tf.example .\terraform\paseo-tokyo\backend.tf   # key 를 고친다
+   terraform -chdir=terraform/paseo-tokyo init -migrate-state
+   terraform -chdir=terraform/paseo-tokyo state list
+   terraform -chdir=terraform/paseo-tokyo plan
+   ```
+
+4. 확인한 뒤에만 로컬 `terraform.tfstate*` 와 저장된 `*.tfplan` 을 지운다.
+
+잠금은 S3 네이티브 `use_lockfile = true` 로 한다 — **DynamoDB 테이블은 필요 없다.** 실행 환경의
+Terraform 이 1.10 이상이어야 한다(`terraform version`). 1.10 미만이면 `dynamodb_table` 을 쓴다.
 
 `phase=build|final`은 기존 state 호환성을 위해 유지하며 현재 두 값의 방화벽 결과는 같다.
 

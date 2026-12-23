@@ -3,6 +3,11 @@
 > 기준일: 2026-08-24  
 > 목표: AWS Lightsail에서 Orca와 코딩 에이전트를 상시 실행하고, 같은 Tailscale tailnet의 관리 PC 브라우저로 제어한다.
 
+> **2026-11-27 — 운영 런타임은 Paseo 다.** 아래 Orca → herdr 전환은 코드로만 만들었고 운영 서버에는
+> 적용되지 않았다. 새 호스트 `stock-chatbot-paseo-tokyo` 를 Paseo 로 세워 운영을 옮겼다. 현재
+> 구성은 [`paseo-stock-chatbot.md`](paseo-stock-chatbot.md) 를 따르고, 아래에서 "이 호스트는 herdr 를
+> 돌린다"고 적은 부분은 herdr 수동 경로의 설명으로 읽는다.
+
 > **2026-11-17 — Orca → herdr 전환.** 이 호스트는 이제 Orca 대신 [herdr](https://github.com/herdrdev/herdr)
 > (SSH 로 붙는 코딩 에이전트용 터미널 멀티플렉서, `herdr-server.service`)를 돌린다. 웹 UI·포트 6768·
 > Tailscale Serve·페어링 URL·AppImage 는 없다. 이 문서의 Orca 고유 부분(1~2절의 표와 그림, 5절

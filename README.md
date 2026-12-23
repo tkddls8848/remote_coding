@@ -1,5 +1,10 @@
 # remote_coding
 
+> **현재 운영 상태 (2026-12-23 서버에서 확인).** 운영 호스트는 `stock-chatbot-paseo-tokyo`이고
+> 에이전트 런타임은 **Paseo**(`paseo-server.service`)다. 이 호스트에는 Orca도 herdr도 설치돼 있지
+> 않다. 2026-11-17의 Orca → herdr 전환은 코드로만 만들었고, 서버에 적용하기 전인 2026-11-27에
+> 새 호스트를 Paseo로 세워 옮겼다. 미뤄 둔 작업이 아니라 **건너뛴 단계**다.
+
 기본 구축 경로는 **Paseo + stock_chatbot 통합 설치**다. `ubuntu` 계정으로 코딩하고,
 봇은 별도 systemd 서비스로 실행한다. 새 설치·기존 서버 갱신은
 [통합 설치 안내](docs/paseo-stock-chatbot.md)를 따른다. 아래 herdr 설명은 기존 수동 경로다.
@@ -40,8 +45,9 @@ Tailscale·OS 계정까지만 책임진다. 현재 입주 앱은 `stock_chatbot`
 호스트 타임존(UTC) — 을 읽어 자기 유닛과 cron을 맞춘다. 표와 읽는 법은
 [`terraform/README.md`](terraform/README.md)의 "입주 앱과의 계약"에 있다.
 
-> 이 호스트는 2026-11-17 까지 Orca(브라우저 기반 에이전트 서버, `orca-serve.service`)를
-> 돌렸다. 이미 Orca 로 떠 있는 서버를 옮기는 절차는 [Orca → herdr 전환](#orca--herdr-전환)에 있다.
+> 이전 호스트(`orca-host-tokyo-v2`)는 2026-11-27 전환 때까지 Orca(브라우저 기반 에이전트 서버,
+> `orca-serve.service`)를 돌렸다. 지금은 정지한 채 보존한다. Orca 로 떠 있는 서버를 herdr 로 바꾸는
+> 절차는 [Orca → herdr 전환](#orca--herdr-전환)에 참고용으로 남긴다.
 
 ## 빠른 시작
 
@@ -203,7 +209,7 @@ EC2 그림 서버를 쓸 때만 `GPU_TS_AUTHKEY`(선택, [`gpu-art/README.md`](g
 
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
-| `REPOS` | `all` | 클론할 저장소(공백 구분). [신뢰경계](#신뢰경계)다 |
+| `REPOS` | 없음 | 클론할 저장소(공백 구분). 비우면 `05-repos.sh`가 멈춘다. [신뢰경계](#신뢰경계)다 |
 | `GITHUB_OWNER` | `tkddls8848` | 클론할 저장소의 소유자 |
 | `AGENT_SUDO` | `nopasswd` | `nopasswd` · `whitelist` · `password` · `off` |
 | `HERDR_MEMORY_HIGH` · `HERDR_MEMORY_MAX` · `HERDR_MEMORY_SWAP_MAX` | `2600M` · `2800M` · `512M` | `herdr-server` 메모리·스왑 상한 (4GB 호스트 기준, Orca 때 값을 잇는다) |
@@ -284,8 +290,10 @@ root다. 좁히는 방법은 [신뢰경계](#신뢰경계)와 `docs/stability-pl
 
 ## Orca → herdr 전환
 
-2026-11-17 에 스크립트를 Orca 에서 herdr 로 바꿨다. **이미 Orca 로 떠 있는 서버에는 아직
-적용하지 않았다.** 그 서버를 옮길 때는 아래 순서를 따른다.
+2026-11-17 에 스크립트를 Orca 에서 herdr 로 바꿨지만 **운영 서버에는 적용하지 않았고, 적용할
+계획도 없다.** 2026-11-27 에 새 호스트를 Paseo 로 세워 운영을 옮겼기 때문이다. 아래 순서는 Orca 로
+떠 있는 서버를 herdr 로 바꿔 쓸 일이 있을 때의 참고 절차다. 정지해 둔 `orca-host-tokyo-v2` 를 다시
+켠다면 외부에 열기 전에 커널 보안 업데이트와 재부팅부터 한다(CVE-2026-98432 패치 전에 멈췄다).
 
 orca-serve 를 멈추면 Orca 터미널 안에서 돌던 에이전트·명령이 모두 끝난다. 시작 전에 각
 저장소의 커밋되지 않은 작업을 push 해 둔다. `04-herdr-server.sh`는 `orca-serve.service`가 실행
@@ -320,11 +328,14 @@ Tailscale Serve를 초기화한다. **데이터는 지우지 않는다** — `/o
 에이전트가 읽는 저장소 콘텐츠는 그대로 에이전트의 입력이 되고, 에이전트 계정의 sudo 를 거쳐
 호스트 전체에 닿는다. 그래서 이 호스트에서 가장 중요한 설정은 두 개다.
 
-- `REPOS` — 여기 등록한 저장소가 신뢰경계다. 실제 작업 대상만 명시적으로 적는다.
-  `REPOS=all` 은 GitHub 계정 상태에 따라 목록이 자동으로 바뀌므로 경계를 사람이 선언한 것이
-  아니다. `all` 을 쓰더라도 포크와 보관 저장소는 기본으로 빠진다.
-- `AGENT_SUDO` — `nopasswd` 는 이 계정을 root 의 별칭으로 만든다. `whitelist` 로
-  좁히거나, 최소한 `SUDO_IO_LOG=on`(기본)으로 실행 내역을 남긴다.
+- `REPOS` — 여기 등록한 저장소가 신뢰경계다. 실제 작업 대상만 명시적으로 적는다. 기본값은
+  없다(2026-12-23 까지는 `all`). `REPOS=all` 을 직접 적으면 계정의 저장소를 전부 열거하지만,
+  GitHub 계정 상태에 따라 목록이 바뀌므로 경계를 사람이 선언한 것이 아니다.
+- `AGENT_SUDO` — `nopasswd` 는 이 계정을 root 의 별칭으로 만든다. **에이전트 계정이 `ubuntu` 인
+  동안에는 `whitelist`·`password`·`off` 로 바꿔도 좁혀지지 않는다** — Ubuntu 클라우드 이미지가
+  `/etc/sudoers.d/90-cloud-init-users` 로 `ubuntu` 에 `NOPASSWD:ALL` 을 따로 준다. 실제로 좁히려면
+  에이전트를 별도 계정(`AGENT_USER`)으로 분리해야 하고, Paseo 통합 설치는 아직 그 구성을 지원하지
+  않는다. 그때까지의 보완 통제는 `SUDO_IO_LOG=on`(기본)과 auditd 다.
 
 에이전트 각각의 **명령 자동 승인 정책**도 함께 확인한다. 이 값은 이 저장소의 코드가 아니라
 Claude Code·Codex 의 런타임 설정에 있다.
